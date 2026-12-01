@@ -19,3 +19,9 @@ build/
 host/web/static/bundle/
 host/web/build/
 host/web/.svelte-kit/
+
+# nix build output
+result
+result-*
+# firmware dumps never belong in this repository
+rootfs/
