@@ -989,6 +989,7 @@ int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok,
     pb box = { x, y, w, h };
     uint32_t *base = malloc((size_t)w * (size_t)h * 4);
     if (!base) return -1;
+    tg_ui_key_sound(ui, TG_UI_OK);
     scrim(ui);
     for (int r = 0; r < h; r++)
         memcpy(base + (size_t)r * w, ui->px + (size_t)(y + r) * TG_UI_W + x, (size_t)w * 4);
@@ -1020,9 +1021,12 @@ int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok,
         ui_state_dialog(ui, title, text, ok, alt, danger, focus);
         tg_ui_present(ui);
         int k = tg_ui_key(ui, -1);
+        int was = focus;
         if (k == TG_UI_LEFT) focus = 0;
         if (k == TG_UI_RIGHT) focus = 1;
+        if (focus != was) tg_ui_key_sound(ui, k);
         if (k == TG_UI_OK || k == TG_UI_BACK || k == TG_UI_EXIT) {
+            tg_ui_key_sound(ui, k);
             free(base);
             ui_state_modal_end(ui);
             return k == TG_UI_EXIT ? -1 : k == TG_UI_OK && focus == 0;
@@ -1095,6 +1099,7 @@ int tg_ui_detail(tg_ui *ui, const char *title, const char *text, int level) {
     pb box = { x, y, w, h };
     uint32_t *base = malloc((size_t)w * (size_t)h * 4);
     if (!base) return -1;
+    tg_ui_key_sound(ui, TG_UI_OK);
     scrim(ui);
     for (int r = 0; r < h; r++)
         memcpy(base + (size_t)r * w, ui->px + (size_t)(y + r) * TG_UI_W + x, (size_t)w * 4);
@@ -1121,9 +1126,12 @@ int tg_ui_detail(tg_ui *ui, const char *title, const char *text, int level) {
         ui_state_detail(ui, title, text, first, n);
         tg_ui_present(ui);
         int k = tg_ui_key(ui, -1);
+        int was = first;
         if (k == TG_UI_UP && first > 0) first--;
         if (k == TG_UI_DOWN && first + vis < n) first++;
+        if (first != was) tg_ui_key_sound(ui, k);
         if (k == TG_UI_OK || k == TG_UI_BACK || k == TG_UI_LEFT || k == TG_UI_EXIT) {
+            tg_ui_key_sound(ui, k);
             free(base);
             ui_state_modal_end(ui);
             return k == TG_UI_EXIT ? -1 : 0;
@@ -1149,6 +1157,7 @@ int tg_ui_dropdown(tg_ui *ui, const char *title, const char *const *options, int
     pb box = { x, y, w, h };
     uint32_t *base = malloc((size_t)w * (size_t)h * 4);
     if (!base) return -1;
+    tg_ui_key_sound(ui, TG_UI_OK);
     scrim(ui);
     for (int r = 0; r < h; r++)
         memcpy(base + (size_t)r * w, ui->px + (size_t)(y + r) * TG_UI_W + x, (size_t)w * 4);
@@ -1174,9 +1183,10 @@ int tg_ui_dropdown(tg_ui *ui, const char *title, const char *const *options, int
         ui_state_dropdown(ui, title, options, n, current, sel);
         tg_ui_present(ui);
         int k = tg_ui_key(ui, -1);
-        if (k == TG_UI_UP && sel > 0) sel--;
-        else if (k == TG_UI_DOWN && sel + 1 < n) sel++;
+        if (k == TG_UI_UP && sel > 0) { sel--; tg_ui_key_sound(ui, k); }
+        else if (k == TG_UI_DOWN && sel + 1 < n) { sel++; tg_ui_key_sound(ui, k); }
         else if (k == TG_UI_OK || k == TG_UI_RIGHT || k == TG_UI_BACK || k == TG_UI_LEFT || k == TG_UI_EXIT) {
+            tg_ui_key_sound(ui, k);
             free(base);
             ui_state_modal_end(ui);
             return k == TG_UI_EXIT ? -2 : k == TG_UI_OK || k == TG_UI_RIGHT ? sel : -1;
