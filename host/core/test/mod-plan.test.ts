@@ -162,19 +162,20 @@ test("local RAM preview retains proxied releases and installed ZIP mods", async 
   try {
     globalThis.fetch = async (input) => {
       const url = String(input);
-      if (!url.endsWith("/archive"))
-        return Response.json({ releases: [{ tag: beta.tag, sha256: beta.digest, releaseId: beta.releaseId, assetId: beta.assetId }] });
+      if (url.endsWith("/mods")) return Response.json({ mods: { beta: [{ sha256: beta.digest }] } });
       requests.push(url);
       return new Response(beta.archive, { headers: {
         "x-mod-tag": beta.tag, "x-mod-sha256": beta.digest,
         "x-mod-release-id": String(beta.releaseId), "x-mod-asset-id": String(beta.assetId),
       } });
     };
-    const readExact = (source: typeof beta.source, identity: { tag: string }) =>
-      downloadProxiedMod("https://proxy.example", source, identity.tag, { unattested: true });
+    const readExact = (source: typeof beta.source, identity: { tag: string; sha256: string }) =>
+      downloadProxiedMod("https://proxy.example", source, identity.tag, { unattested: true, sha256: identity.sha256 });
     const readLocal = async () => ({ sha256: gamma.digest, mod: gamma.mod });
     const result = await planLocalMods(bundle, installed, ["alpha"], null, readExact, readLocal);
-    assert.deepEqual(requests, [`https://proxy.example/mods/github.com/owner/tinkerglass-mod-beta/-/releases/v1.0.0/archive`]);
+    assert.deepEqual(requests, [
+      `https://proxy.example/repos/github.com/owner/tinkerglass-mod-beta/-/releases/v1.0.0/mods/beta/variants/${beta.digest}/archive`,
+    ]);
     assert.deepEqual(result.changes.map((change) => [change.id, change.action]), [
       ["beta", "keep"], ["gamma", "keep"], ["alpha", "add-local"],
     ]);
@@ -207,21 +208,33 @@ test("local RAM preview combines selected proxy releases with local mods", async
     globalThis.fetch = async (input) => {
       const url = String(input);
       const release = url.includes("/tinkerglass-mod-beta") ? beta : gamma;
-      if (!url.endsWith("/archive"))
-        return Response.json({ releases: [{ tag: release.tag, sha256: release.digest, releaseId: release.releaseId, assetId: release.assetId }] });
+      if (/\/repos\/github\.com\/owner\/[^/]+$/.test(new URL(url).pathname))
+        return Response.json({ error: "repository not found" }, { status: 404 });
+      if (url.endsWith("/-/latest"))
+        return Response.json({ tag: release.tag, repo: { url: release.source.url, releases: [{ tag: release.tag, releaseId: release.releaseId, mods: {
+          [release.mod.meta.manifest.id]: [{ assetId: release.assetId, sha256: release.digest,
+            size: release.archive.length, manifest: release.mod.meta.manifest }],
+        } }] } });
+      if (url.endsWith("/mods")) return Response.json({ mods: {
+        [release.mod.meta.manifest.id]: [{ sha256: release.digest }],
+      } });
       requests.push(url);
       return new Response(release.archive, { headers: {
         "x-mod-tag": release.tag, "x-mod-sha256": release.digest,
         "x-mod-release-id": String(release.releaseId), "x-mod-asset-id": String(release.assetId),
       } });
     };
-    const read = (source: typeof beta.source, tag?: string) => downloadProxiedMod("https://proxy.example", source, tag, { unattested: true });
+    const read = (source: typeof beta.source, tag?: string, variant?: { id?: string; sha256?: string }) =>
+      downloadProxiedMod("https://proxy.example", source, tag, {
+        unattested: true, ...(variant?.id ? { modId: variant.id } : {}),
+        ...(variant?.sha256 ? { sha256: variant.sha256 } : {}),
+      });
     const result = await planLocalMods(bundle, snapshot([oldBeta, gamma]), ["alpha"], null,
       (source, identity) => read(source, identity.tag), undefined,
       { sources: [beta.source], readLatest: read });
     assert.deepEqual(requests, [
-      "https://proxy.example/mods/github.com/owner/tinkerglass-mod-beta/-/releases/latest/archive",
-      "https://proxy.example/mods/github.com/owner/tinkerglass-mod-gamma/-/releases/v1.0.0/archive",
+      `https://proxy.example/repos/github.com/owner/tinkerglass-mod-beta/-/releases/v1.1.0/mods/beta/variants/${beta.digest}/archive`,
+      `https://proxy.example/repos/github.com/owner/tinkerglass-mod-gamma/-/releases/v1.0.0/mods/gamma/variants/${gamma.digest}/archive`,
     ]);
     assert.deepEqual(result.changes.map((change) => [change.id, change.action]),
       [["gamma", "keep"], ["beta", "update"], ["alpha", "add-local"]]);
@@ -235,7 +248,7 @@ test("local RAM preview combines selected proxy releases with local mods", async
     await assert.rejects(planLocalMods(bundle, null, ["alpha"], null, read, undefined,
       { sources: [conflict.source], readLatest: latest }), /both a local directory and a repository/);
     await assert.rejects(planLocalMods(bundle, null, ["alpha"], null, read, undefined,
-      { sources: [beta.source, beta.source], readLatest: read }), /duplicate requested repository/);
+      { sources: [beta.source, beta.source], readLatest: read }), /duplicate requested mod/);
     await assert.rejects(planLocalMods(bundle, null, ["alpha"], null, read, undefined,
       { sources: [beta.source], readLatest: async () => { throw new Error("offline"); } }), /cannot resolve.*offline/);
     const older = await planLocalMods(bundle, snapshot([oldBeta, gamma]), ["alpha"], null,
@@ -285,7 +298,7 @@ test("marketplace preview fails closed on omissions, duplicate IDs, cache and co
   const latest = async () => beta;
   await assert.rejects(planMarketplace(platform, installed, [], [], null, missing, latest), /cache missing/);
   await assert.rejects(planMarketplace(platform, installed, [], ["unknown"], null, missing, latest), /not installed/);
-  await assert.rejects(planMarketplace(platform, installed, [alpha.source, alpha.source], [], null, missing, latest), /duplicate requested repository/);
+  await assert.rejects(planMarketplace(platform, installed, [alpha.source, alpha.source], [], null, missing, latest), /duplicate requested mod/);
   const byUrl = async (source: typeof alpha.source) => source.url === alpha.source.url ? alpha : other;
   await assert.rejects(planMarketplace(platform, installed, [alpha.source, other.source], [], null, missing, byUrl),
     /alpha is provided by both/);
@@ -306,8 +319,10 @@ test("update preview checks installed sources as a complete set without fallback
   const installed = snapshot([alpha, beta], ["legacy"]);
   const queried: string[] = [];
   const exact = async (): Promise<GitHubRelease> => { throw new Error("unexpected exact cache lookup"); };
-  const latest = async (source: typeof alpha.source) => {
+  const latest = async (source: typeof alpha.source, selection?: { installed?: { tag: string; sha256: string } }) => {
     queried.push(source.repo);
+    const previous = source.url === alpha.source.url ? alpha : beta;
+    assert.deepEqual(selection?.installed, { tag: previous.tag, sha256: previous.digest });
     return source.url === alpha.source.url ? update : beta;
   };
   await assert.rejects(planMarketplaceUpdates(platform, installed, [], null, exact, latest), /legacy/);
@@ -328,6 +343,9 @@ test("update preview checks installed sources as a complete set without fallback
   const renamed = { ...beta, source: alpha.source };
   await assert.rejects(planMarketplaceUpdates(platform, snapshot([alpha]), [], null, exact,
     async () => renamed), /changed mod ID/);
+  const differentVariant = await fixture("alpha", "owner", "1.0.0", { summary: "Another variant" });
+  await assert.rejects(planMarketplaceUpdates(platform, snapshot([alpha]), [], null, exact,
+    async () => differentVariant), /installed variant is unavailable/);
 });
 
 test("automatic updates retain newer installed releases and update other mods", async () => {

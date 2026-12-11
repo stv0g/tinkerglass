@@ -1,8 +1,9 @@
 <script lang="ts">
   import { app, localModIds, localMods, type LocalPreview } from "#web/app.svelte.ts";
   import { device } from "#core/contract.ts";
+  import type { KnownMod } from "#core/mod/proxy.ts";
   import { modMaturity } from "#core/mod/manifest.ts";
-  import { compatibleManifest } from "#web/mod-catalog.ts";
+  import { compatibleManifest, modSelectionKey, modVariantKey } from "#web/mod-catalog.ts";
   import AddRepository from "./AddRepository.svelte";
   import ExperimentalWarning from "./ExperimentalWarning.svelte";
   import ModCatalog from "./ModCatalog.svelte";
@@ -11,10 +12,9 @@
   const initialBundle = app.bundle;
   let selected = $state(localModIds.filter((id) =>
     initialBundle?.meta.mods.some((mod) => mod.manifest.id === id && modMaturity(mod.manifest) !== "eol" &&
-      compatibleManifest(mod.manifest, device.platform, app.fw?.version ?? "")),
+      compatibleManifest(mod.manifest, device.platform, app.fw?.version ?? "", false, initialBundle.meta.sdk)),
   ));
-  let sources = $state<string[]>([]);
-  let selectedTags = $state<Record<string, string>>({});
+  let selectedMods = $state<KnownMod[]>([]);
   let catalogRevision = $state(0);
   let preview = $state<LocalPreview | null>(null);
   let busy = $state(false);
@@ -23,27 +23,29 @@
   const locals = $derived(localMods.map(({ id, directory }) => ({
     id, directory, manifest: app.bundle?.meta.mods.find((mod) => mod.manifest.id === id)?.manifest,
   })));
+  const selectedKeys = $derived(selectedMods.map(modSelectionKey));
+  const selectedVariants = $derived(Object.fromEntries(selectedMods.map((mod) => [modSelectionKey(mod), modVariantKey(mod)])));
+  const sources = $derived([...new Set(selectedMods.map((mod) => mod.source.url))]);
 
-  function toggleSource(url: string, tag?: string) {
-    if (sources.includes(url)) {
-      sources = sources.filter((source) => source !== url);
-      const { [url]: _removed, ...remaining } = selectedTags;
-      selectedTags = remaining;
-    } else {
-      sources = [...sources, url];
-      if (tag) selectedTags = { ...selectedTags, [url]: tag };
-    }
+  function toggleMod(mod: KnownMod) {
+    const key = modSelectionKey(mod);
+    selectedMods = selectedKeys.includes(key)
+      ? selectedMods.filter((item) => modSelectionKey(item) !== key)
+      : [...selectedMods, mod];
     preview = null;
   }
-
-  function addSource(url: string, tag: string) {
-    sources = [...sources, url];
-    selectedTags = { ...selectedTags, [url]: tag };
+  function addMods(mods: KnownMod[]) {
+    selectedMods = [...selectedMods, ...mods.filter((mod) => !selectedKeys.includes(modSelectionKey(mod)))];
     preview = null;
     catalogRevision++;
   }
-  function selectVersion(url: string, tag: string) {
-    selectedTags = { ...selectedTags, [url]: tag };
+  function selectVersion(mod: KnownMod) {
+    const key = modSelectionKey(mod);
+    if (selectedKeys.includes(key)) selectedMods = selectedMods.map((item) => modSelectionKey(item) === key ? mod : item);
+    preview = null;
+  }
+  function removeSource(url: string) {
+    selectedMods = selectedMods.filter((mod) => mod.source.url !== url);
     preview = null;
   }
 
@@ -56,7 +58,7 @@
     busy = true;
     error = "";
     preview = null;
-    try { preview = await app.previewLocal(selected, sources, selectedTags); }
+    try { preview = await app.previewLocal(selected, selectedMods); }
     catch (e) { error = e instanceof Error ? e.message : String(e); }
     finally { busy = false; catalogRevision++; }
   }
@@ -84,13 +86,13 @@
   <section class="section" aria-labelledby="local-heading">
     <div class="section-heading">
       <h3 id="local-heading">Available mods</h3>
-      <span class="pill accent">{selected.length + sources.length} selected</span>
+      <span class="pill accent">{selected.length + selectedMods.length} selected</span>
     </div>
-    <ModCatalog onselect={toggleSource} onversion={selectVersion} {selectedTags} disabled={busy || adding} selected={sources} revision={catalogRevision}
+    <ModCatalog onselect={toggleMod} onversion={selectVersion} {selectedVariants} disabled={busy || adding} selected={selectedKeys} revision={catalogRevision}
       {locals} selectedLocal={selected} onselectLocal={toggleLocal} />
   </section>
 
-  <AddRepository {sources} disabled={busy || !!app.busy} onadd={addSource} onremove={toggleSource} onbusychange={(value) => { adding = value; }} />
+  <AddRepository {sources} disabled={busy || !!app.busy} onadd={addMods} onremove={removeSource} onbusychange={(value) => { adding = value; }} />
 
   <section class="card options" aria-labelledby="local-review-heading">
     <div><h3 id="local-review-heading">Review temporary install</h3><p class="small muted">Check the exact plan before trying it on the goggles.</p></div>

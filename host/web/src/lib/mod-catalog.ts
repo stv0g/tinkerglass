@@ -1,4 +1,5 @@
 import { authorNames, modMaturity, supportsFirmware, type Manifest, type ModMaturity } from "#core/mod/manifest.ts";
+import { device } from "#core/contract.ts";
 import { compareModCounts, type KnownMod } from "#core/mod/proxy.ts";
 import type { ModSource } from "#core/mod/source.ts";
 import { rcompare, satisfies, valid } from "semver";
@@ -7,27 +8,34 @@ export type ListedMod =
   | { kind: "local"; mod: { id: string; directory: string; manifest?: Manifest } }
   | { kind: "remote"; mod: KnownMod };
 
-export function compatibleManifest(manifest: Manifest, platform: string, firmware: string, allowUnknown = false): boolean {
+export const modSelectionKey = (mod: Pick<KnownMod, "source" | "id">) => `${mod.source.url}\0${mod.id}`;
+export const modVariantKey = (mod: Pick<KnownMod, "tag" | "sha256">) => `${mod.tag}:${mod.sha256}`;
+
+export function compatibleManifest(manifest: Manifest, platform: string, firmware: string, allowUnknown = false, sdk = device.sdk): boolean {
   if (!firmware) return allowUnknown;
   if (manifest.schema === 2) return !manifest.firmware || manifest.firmware.includes(firmware);
+  if (!satisfies(sdk, manifest.sdk)) return false;
   const normalized = firmware.split(".").map((part) => String(Number(part))).join(".");
   if (!valid(normalized)) throw new Error("The connected goggles have an invalid firmware version.");
   return supportsFirmware(manifest, platform, firmware);
 }
 
-export function compatibleReleases(mods: KnownMod[], platform: string, firmware: string, allowUnknown = false): KnownMod[] {
-  return mods.filter((mod) => mod.yanked === undefined && compatibleManifest(mod.manifest, platform, firmware, allowUnknown))
+export function compatibleReleases(mods: KnownMod[], platform: string, firmware: string, allowUnknown = false, sdk = device.sdk): KnownMod[] {
+  return mods.filter((mod) => mod.yanked === undefined &&
+    compatibleManifest(mod.manifest, platform, firmware, allowUnknown, sdk))
     .sort((a, b) => rcompare(a.version, b.version) || a.tag.localeCompare(b.tag));
 }
 
-export function catalogReleases(mods: KnownMod[], platform: string, firmware: string, tags: Record<string, string>, allowUnknown = false): KnownMod[] {
+export function catalogReleases(mods: KnownMod[], variants: Record<string, string>): KnownMod[] {
   const grouped = new Map<string, KnownMod[]>();
-  for (const mod of compatibleReleases(mods, platform, firmware, allowUnknown)) {
-    const releases = grouped.get(mod.source.url) ?? [];
+  for (const mod of mods) {
+    const key = modSelectionKey(mod);
+    const releases = grouped.get(key) ?? [];
     releases.push(mod);
-    grouped.set(mod.source.url, releases);
+    grouped.set(key, releases);
   }
-  return [...grouped.values()].map((releases) => releases.find((mod) => mod.tag === tags[mod.source.url]) ?? releases[0]);
+  return [...grouped.entries()].map(([key, releases]) =>
+    releases.find((mod) => modVariantKey(mod) === variants[key]) ?? releases[0]);
 }
 
 export function spdxLicenseUrl(license: string): string | null {

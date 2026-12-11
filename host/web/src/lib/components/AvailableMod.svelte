@@ -3,18 +3,19 @@
   import { modMaturity, type Manifest } from "#core/mod/manifest.ts";
   import AuthorLinks from "./AuthorLinks.svelte";
   import { modReleaseUrl, type ModSource } from "#core/mod/source.ts";
-  import { maturityLabel, isGitHubSource, safeModLink } from "#web/mod-catalog.ts";
+  import { maturityLabel, isGitHubSource, modVariantKey, safeModLink } from "#web/mod-catalog.ts";
   import Icon, { type IconName } from "./Icon.svelte";
   import ModStats from "./ModStats.svelte";
 
-  let { id, manifest, version, source, tag, versions = [], onversion, stars = null, downloads = null, attestations = null, yanked, local = false, selected = false, disabled = false, onselect, detailHref, children }: {
+  let { id, manifest, version, source, tag, sha256, versions = [], onversion, stars = null, downloads = null, attestations = null, yanked, local = false, selected = false, disabled = false, onselect, detailHref, children }: {
     id: string;
     manifest?: Manifest;
     version?: string;
     source?: ModSource;
     tag?: string;
-    versions?: { tag: string; version: string }[];
-    onversion?: (tag: string) => void;
+    sha256?: string;
+    versions?: { tag: string; version: string; sha256: string }[];
+    onversion?: (variant: string) => void;
     stars?: number | null;
     downloads?: number | null;
     attestations?: number | null;
@@ -52,10 +53,12 @@
   {#if manifest}
     <p class="summary">{manifest.summary}</p>
     <div class="meta">
-    {#if versions.length && tag}
+    {#if versions.length && tag && sha256}
       <label class="version">Version
-        <select value={tag} onchange={(event) => onversion?.(event.currentTarget.value)} {disabled}>
-          {#each versions as release (release.tag)}<option value={release.tag}>{release.version}</option>{/each}
+        <select value={modVariantKey({ tag, sha256 })} onchange={(event) => onversion?.(event.currentTarget.value)} {disabled}>
+          {#each versions as release (modVariantKey(release))}
+            <option value={modVariantKey(release)}>{release.version}{versions.filter((other) => other.tag === release.tag).length > 1 ? ` · ${release.sha256}` : ""}</option>
+          {/each}
         </select>
       </label>
     {/if}

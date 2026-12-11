@@ -1,13 +1,14 @@
 <script lang="ts">
   import { app, type MarketplacePreview } from "#web/app.svelte.ts";
   import { fitsRamInstall } from "#core/plan.ts";
+  import type { KnownMod } from "#core/mod/proxy.ts";
+  import { modSelectionKey, modVariantKey } from "#web/mod-catalog.ts";
   import AddRepository from "./AddRepository.svelte";
   import ModCatalog from "./ModCatalog.svelte";
   import ExperimentalWarning from "./ExperimentalWarning.svelte";
   import ModReview from "./ModReview.svelte";
 
-  let sources = $state<string[]>([]);
-  let selectedTags = $state<Record<string, string>>({});
+  let selectedMods = $state<KnownMod[]>([]);
   let files = $state<File[]>([]);
   let remove = $state<string[]>([]);
   let updates = $state(false);
@@ -17,31 +18,34 @@
   let catalogRevision = $state(0);
   let preview = $state<MarketplacePreview | null>(null);
   const installed = $derived((app.status?.mods ?? []).filter((mod) => mod.kind !== "core"));
+  const selected = $derived(selectedMods.map(modSelectionKey));
+  const selectedVariants = $derived(Object.fromEntries(selectedMods.map((mod) => [modSelectionKey(mod), modVariantKey(mod)])));
+  const sources = $derived([...new Set(selectedMods.map((mod) => mod.source.url))]);
 
-  function toggleSource(url: string, tag?: string) {
-    if (sources.includes(url)) {
-      sources = sources.filter((source) => source !== url);
-      const { [url]: _removed, ...remaining } = selectedTags;
-      selectedTags = remaining;
-    } else {
-      sources = [...sources, url];
-      if (tag) selectedTags = { ...selectedTags, [url]: tag };
-    }
+  function toggleMod(mod: KnownMod) {
+    const key = modSelectionKey(mod);
+    selectedMods = selected.includes(key)
+      ? selectedMods.filter((item) => modSelectionKey(item) !== key)
+      : [...selectedMods, mod];
     preview = null;
   }
-  function addSource(url: string, tag: string) {
-    sources = [...sources, url];
-    selectedTags = { ...selectedTags, [url]: tag };
+  function selectVersion(mod: KnownMod) {
+    const key = modSelectionKey(mod);
+    if (selected.includes(key)) selectedMods = selectedMods.map((item) => modSelectionKey(item) === key ? mod : item);
+    preview = null;
+  }
+  function addMods(mods: KnownMod[]) {
+    selectedMods = [...selectedMods, ...mods.filter((mod) => !selected.includes(modSelectionKey(mod)))];
     preview = null;
     catalogRevision++;
   }
-  function selectVersion(url: string, tag: string) {
-    selectedTags = { ...selectedTags, [url]: tag };
+  function removeSource(url: string) {
+    selectedMods = selectedMods.filter((mod) => mod.source.url !== url);
     preview = null;
   }
   async function prepare() {
     busy = true; error = ""; preview = null;
-    try { preview = await app.previewMarketplace(sources, remove, updates, files, selectedTags); }
+    try { preview = await app.previewMarketplace(selectedMods, remove, updates, files); }
     catch (e) { error = e instanceof Error ? e.message : String(e); }
     finally { busy = false; catalogRevision++; }
   }
@@ -73,12 +77,12 @@
   <section class="section" aria-labelledby="marketplace-heading">
     <div class="section-heading">
       <div><h3 id="marketplace-heading">Available mods</h3><p class="small muted">Browse remote mods or add your own.</p></div>
-      {#if sources.length}<span class="pill accent">{sources.length} selected</span>{/if}
+      {#if selectedMods.length}<span class="pill accent">{selectedMods.length} selected</span>{/if}
     </div>
-    <ModCatalog onselect={toggleSource} onversion={selectVersion} {selectedTags} disabled={busy || adding || updates} selected={sources} revision={catalogRevision} />
+    <ModCatalog onselect={toggleMod} onversion={selectVersion} {selectedVariants} disabled={busy || adding || updates} {selected} revision={catalogRevision} />
   </section>
 
-  <AddRepository {sources} disabled={busy || !!app.busy || updates} onadd={addSource} onremove={toggleSource} onbusychange={(value) => { adding = value; }} />
+  <AddRepository {sources} disabled={busy || !!app.busy || updates} onadd={addMods} onremove={removeSource} onbusychange={(value) => { adding = value; }} />
 
   <section class="card options" aria-labelledby="zip-heading">
     <div>
@@ -95,7 +99,7 @@
     <div><h3 id="changes-heading">Manage installed mods</h3><p class="small muted">Update existing sources or select mods to remove.</p></div>
     <label class="check"><input type="checkbox" bind:checked={app.allowUnattested} onchange={() => { preview = null; }} disabled={busy || adding} />
       Allow mods without a valid GitHub attestation (not recommended)</label>
-    <label class="check"><input type="checkbox" bind:checked={updates} onchange={() => { preview = null; }} disabled={busy || adding || !!sources.length || !!files.length} /> Update installed sources</label>
+    <label class="check"><input type="checkbox" bind:checked={updates} onchange={() => { preview = null; }} disabled={busy || adding || !!selectedMods.length || !!files.length} /> Update installed sources</label>
     {#if installed.length}
       <p class="small muted">Legacy mods need an explicit repository URL, ZIP, or removal.</p>
       <div class="remove-list">

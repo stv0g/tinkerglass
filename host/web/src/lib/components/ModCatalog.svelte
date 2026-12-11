@@ -5,19 +5,20 @@
   import { device } from "#core/contract.ts";
   import type { Manifest, ModMaturity } from "#core/mod/manifest.ts";
   import { listKnownMods, type KnownMod } from "#web/mod-proxy.ts";
-  import { catalogReleases, compatibleManifest, compatibleReleases, filterMods, type ListedMod } from "#web/mod-catalog.ts";
+  import { catalogReleases, compatibleManifest, compatibleReleases, filterMods, modSelectionKey, modVariantKey, type ListedMod } from "#web/mod-catalog.ts";
   import AvailableMod from "./AvailableMod.svelte";
 
   type LocalMod = { id: string; directory: string; manifest?: Manifest };
-  let { onselect, onversion, selectedTags = {}, disabled = false, selected = [], revision = 0, locals = [], selectedLocal = [], onselectLocal, browseAllWhenDisconnected = false }: {
-    onselect?: (url: string, tag: string) => void; onversion?: (url: string, tag: string) => void;
-    selectedTags?: Record<string, string>; disabled?: boolean; selected?: string[]; revision?: number;
+  let { onselect, onversion, selectedVariants = {}, disabled = false, selected = [], revision = 0, locals = [], selectedLocal = [], onselectLocal, browseAllWhenDisconnected = false }: {
+    onselect?: (mod: KnownMod) => void; onversion?: (mod: KnownMod) => void;
+    selectedVariants?: Record<string, string>; disabled?: boolean; selected?: string[]; revision?: number;
     locals?: LocalMod[]; selectedLocal?: string[]; onselectLocal?: (id: string) => void;
     browseAllWhenDisconnected?: boolean;
   } = $props();
   let mods = $state<KnownMod[]>([]);
   const firmwareVersion = $derived(app.fw?.version ?? "");
-  let tags = $state<Record<string, string>>({});
+  const sdk = $derived(app.bundle?.meta.sdk ?? device.sdk);
+  let variants = $state<Record<string, string>>({});
   let loading = $state(true);
   let error = $state("");
   let query = $state("");
@@ -26,11 +27,18 @@
   let attested = $state<"all" | "yes" | "no">("all");
   let sort = $state<"name" | "stars" | "downloads" | "attestations" | "author">("name");
   let loadRevision = 0;
-  const choices = $derived(compatibleReleases(mods, device.platform, firmwareVersion, browseAllWhenDisconnected));
+  const choices = $derived(compatibleReleases(mods, device.platform, firmwareVersion, browseAllWhenDisconnected, sdk));
+  function versionsFor(mod: KnownMod) {
+    return choices.filter((choice) => choice.source.url === mod.source.url && choice.id === mod.id);
+  }
+  function chooseVersion(mod: KnownMod) {
+    variants = { ...variants, [modSelectionKey(mod)]: modVariantKey(mod) };
+    onversion?.(mod);
+  }
   const available = $derived.by<ListedMod[]>(() => [
-    ...locals.filter((mod) => !!mod.manifest && compatibleManifest(mod.manifest, device.platform, firmwareVersion, browseAllWhenDisconnected))
+    ...locals.filter((mod) => !!mod.manifest && compatibleManifest(mod.manifest, device.platform, firmwareVersion, browseAllWhenDisconnected, sdk))
       .map((mod): ListedMod => ({ kind: "local", mod })),
-    ...(!loading && !error ? catalogReleases(mods, device.platform, firmwareVersion, { ...tags, ...selectedTags }, browseAllWhenDisconnected) : [])
+    ...(!loading && !error ? catalogReleases(choices, { ...variants, ...selectedVariants }) : [])
       .map((mod): ListedMod => ({ kind: "remote", mod })),
   ]);
   const visible = $derived(filterMods(available, query, origin, status, sort, attested));
@@ -87,23 +95,28 @@
 {#if visible.length}
   <p class="small muted" aria-live="polite">Showing {visible.length} of {available.length} mods.</p>
   <ul class="mods" aria-label="Available mods">
-    {#each visible as item (item.kind === "local" ? `local:${item.mod.id}` : `remote:${item.mod.source.url}`)}
+    {#each visible as item (item.kind === "local" ? `local:${item.mod.id}` : `remote:${modSelectionKey(item.mod)}`)}
       <li>
         {#if item.kind === "local"}
           <AvailableMod id={item.mod.id} manifest={item.mod.manifest} local selected={selectedLocal.includes(item.mod.id)}
             detailHref={resolve("/mod/local/[[dir]]", item.mod.directory ? { dir: encodeURIComponent(item.mod.directory) } : {})}
             {disabled} onselect={onselectLocal ? () => onselectLocal?.(item.mod.id) : undefined} />
         {:else}
+          {@const key = modSelectionKey(item.mod)}
+          {@const isSelected = selected.includes(key)}
           <AvailableMod id={item.mod.id} manifest={item.mod.manifest} source={item.mod.source}
-            tag={item.mod.tag} stars={item.mod.stars} downloads={item.mod.downloads} attestations={item.mod.attestations}
-            versions={choices.filter((choice) => choice.source.url === item.mod.source.url)}
-            onversion={(tag) => { tags = { ...tags, [item.mod.source.url]: tag }; onversion?.(item.mod.source.url, tag); }}
-            detailHref={resolve("/mod/[host]/[owner]/[repo]/[tag]", { host: new URL(item.mod.source.url).hostname, owner: item.mod.source.owner, repo: item.mod.source.repo, tag: item.mod.tag })}
-            yanked={item.mod.yanked} selected={selected.includes(item.mod.source.url)} {disabled}
-            onselect={onselect ? () => onselect?.(item.mod.source.url, item.mod.tag) : undefined}>
-            {#if selected.includes(item.mod.source.url) && selectedTags[item.mod.source.url] && selectedTags[item.mod.source.url] !== item.mod.tag}
-              <p role="alert">Selected release {selectedTags[item.mod.source.url]} is no longer available or compatible. Select another version.</p>
-              <button type="button" {disabled} onclick={() => onversion?.(item.mod.source.url, item.mod.tag)}>Use {item.mod.tag}</button>
+            tag={item.mod.tag} sha256={item.mod.sha256} stars={item.mod.stars} downloads={item.mod.downloads} attestations={item.mod.attestations}
+            versions={versionsFor(item.mod)}
+            onversion={(variant) => {
+              const mod = versionsFor(item.mod).find((choice) => modVariantKey(choice) === variant);
+              if (mod) chooseVersion(mod);
+            }}
+            detailHref={`${resolve("/mod/[host]/[owner]/[repo]/[tag]", { host: new URL(item.mod.source.url).hostname, owner: item.mod.source.owner, repo: item.mod.source.repo, tag: item.mod.tag })}?mod=${encodeURIComponent(item.mod.id)}&sha256=${item.mod.sha256}`}
+            yanked={item.mod.yanked} selected={isSelected} {disabled}
+            onselect={onselect ? () => onselect?.(item.mod) : undefined}>
+            {#if isSelected && selectedVariants[key] && selectedVariants[key] !== modVariantKey(item.mod)}
+              <p role="alert">Selected release variant is no longer available or compatible. Select another version.</p>
+              <button type="button" {disabled} onclick={() => chooseVersion(item.mod)}>Use {item.mod.tag}</button>
             {/if}
           </AvailableMod>
         {/if}

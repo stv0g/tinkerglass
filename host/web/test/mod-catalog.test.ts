@@ -5,7 +5,7 @@ import { modSource } from "../../core/src/mod/source.ts";
 import type { Bundle } from "../../core/src/bundle.ts";
 import type { InstalledMods } from "../../core/src/mod/installed.ts";
 import type { KnownMod } from "../../core/src/mod/proxy.ts";
-import { catalogReleases, compatibleManifest, compatibleReleases, filterMods, spdxLicenseUrl, type ListedMod } from "../src/lib/mod-catalog.ts";
+import { catalogReleases, compatibleManifest, compatibleReleases, filterMods, modSelectionKey, modVariantKey, spdxLicenseUrl, type ListedMod } from "../src/lib/mod-catalog.ts";
 import { reviewWarnings } from "../src/lib/mod-review.ts";
 import { loadModDetails, type ModDetailsTarget } from "../src/lib/mod-details.ts";
 import { highlightJson } from "../src/lib/json-highlight.ts";
@@ -76,12 +76,19 @@ test("catalog groups cached releases by source and selects compatible non-yanked
   const versions = [version("v1.0.0", "^1.0.0"), version("v2.0.0", "^2.0.0"),
     version("v1.1.0", "^1.0.0"), version("v1.2.0", "^1.0.0", "unsafe"), version("v1.3.0", "^1.0.0", "")];
   assert.deepEqual(compatibleReleases(versions, "zv902", "1.0.1600").map((mod) => mod.tag), ["v1.1.0", "v1.0.0"]);
-  assert.deepEqual(catalogReleases(versions, "zv902", "1.0.1600", {}).map((mod) => mod.tag), ["v1.1.0"]);
-  assert.deepEqual(catalogReleases(versions, "zv902", "1.0.1600", { [source.url]: "v1.0.0" }).map((mod) => mod.tag), ["v1.0.0"]);
-  assert.deepEqual(catalogReleases(versions, "zv902", "3.0.0", {}), []);
-  assert.deepEqual(catalogReleases(versions, "zv902", "", {}), []);
-  assert.deepEqual(catalogReleases(versions, "zv902", "", {}, true).map((mod) => mod.tag), ["v2.0.0"]);
+  const compatible = compatibleReleases(versions, "zv902", "1.0.1600");
+  assert.deepEqual(catalogReleases(compatible, {}).map((mod) => mod.tag), ["v1.1.0"]);
+  assert.deepEqual(catalogReleases(compatible, { [modSelectionKey(versions[0])]: modVariantKey(versions[0]) }).map((mod) => mod.tag), ["v1.0.0"]);
+  assert.deepEqual(catalogReleases(compatibleReleases(versions, "zv902", "3.0.0"), {}), []);
+  assert.deepEqual(catalogReleases(compatibleReleases(versions, "zv902", ""), {}), []);
+  assert.deepEqual(catalogReleases(compatibleReleases(versions, "zv902", "", true), {}).map((mod) => mod.tag), ["v2.0.0"]);
   assert.equal(compatibleManifest(versions[0].manifest, "zv902", "2.0.0"), false);
+  const sdk2 = { ...versions[2], manifest: { ...versions[2].manifest, sdk: "^2.0.0" } };
+  assert.deepEqual(catalogReleases(compatibleReleases([sdk2, versions[0]], "zv902", "1.0.1600", false, "1.0.0"), {})
+    .map((mod) => mod.tag), ["v1.0.0"]);
+  assert.deepEqual(catalogReleases(compatibleReleases([sdk2, versions[0]], "zv902", "1.0.1600", false, "2.0.0"), {})
+    .map((mod) => mod.tag), ["v1.1.0"]);
+  assert.equal(compatibleManifest(sdk2.manifest, "zv902", "1.0.1600", false, "1.0.0"), false);
   assert.equal(compatibleManifest(validateManifest({ schema: 2, id: "legacy", name: "Legacy", version: "1",
     summary: "test", build: { preload: { src: ["main.c"] } } }), "zv902", "invalid"), true);
   assert.throws(() => compatibleReleases(versions, "zv902", "invalid"), /invalid firmware version/);
@@ -104,8 +111,39 @@ test("mod details reject route parameters no link produces", async () => {
     { kind: "remote", source: "https://github.com/a/b/c" }, { kind: "remote", source: "https://user@github.com/a/b" },
     { kind: "remote", source: "https://github.com/a/b?x=1" }, { kind: "remote", source: "https://GitHub.com/a/b" },
     { kind: "remote", source: "https://github.com/a/b", tag: "v1/escape" },
+    { kind: "remote", source: "https://github.com/a/b", sha256: "invalid" },
   ];
   for (const target of targets) await assert.rejects(loadModDetails(target, deps), /Invalid|expected/, JSON.stringify(target));
+});
+
+test("catalog and details preserve same-tag variant digests", async () => {
+  const source = modSource("https://github.com/owner/example");
+  const base = manifest("alpha", "1.0.0");
+  const first: KnownMod = { source, tag: "v1.0.0", sha256: "a".repeat(64), id: "alpha",
+    name: base.name, version: base.version, summary: base.summary, manifest: base, stars: null, downloads: 0, attestations: 0 };
+  const second: KnownMod = { ...first, sha256: "b".repeat(64), manifest: { ...base, summary: "Second" } };
+  const key = modSelectionKey(first);
+  assert.equal(catalogReleases(compatibleReleases([first, second], "zv902", "1.0.1600"), { [key]: modVariantKey(second) })[0].sha256, second.sha256);
+  const incompatible = { ...first, manifest: { ...base, platforms: { zv902: "^2.0.0" } } };
+  const deps = { locals: [], platform: "zv902", firmware: "1.0.1600", listKnownMods: async () => [incompatible, second],
+    currentBundle: () => null, installedSnapshot: async () => null,
+    loadBundle: async (): Promise<Bundle> => ({ source: "local", files: new Map(), meta: {
+      schema: 1, name: "tinkerglass", version: "0.1.0", sdk: "1.0.0", runtime: { files: [] }, mods: [],
+    } }) };
+  const target = { kind: "remote" as const, source: source.url, tag: first.tag, id: first.id };
+  assert.equal((await loadModDetails(target, deps)).digest, second.sha256);
+  assert.equal((await loadModDetails({ ...target, sha256: first.sha256 }, deps)).digest, first.sha256);
+  const all = await loadModDetails({ ...target, sha256: second.sha256 }, { ...deps, listKnownMods: async () => [first, second] });
+  assert.deepEqual(all.versions?.map((version) => version.sha256), [first.sha256, second.sha256]);
+  await assert.rejects(loadModDetails({ ...target, sha256: "c".repeat(64) }, deps), /not in the marketplace/);
+  const other = { ...second, id: "beta", manifest: manifest("beta", second.version), sha256: "c".repeat(64) };
+  const multi = { ...deps, listKnownMods: async () => [first, second, other] };
+  const unqualified = await loadModDetails({ kind: "remote", source: source.url, tag: first.tag }, multi);
+  assert.equal(unqualified.id, "alpha");
+  assert.deepEqual(unqualified.versions?.map((version) => version.sha256), [first.sha256, second.sha256]);
+  const otherDetails = await loadModDetails({ kind: "remote", source: source.url, tag: first.tag, sha256: other.sha256 }, multi);
+  assert.equal(otherDetails.id, "beta");
+  assert.deepEqual(otherDetails.versions?.map((version) => version.sha256), [other.sha256]);
 });
 
 test("mod details resolve the exact source, checkout, or installed version", async () => {

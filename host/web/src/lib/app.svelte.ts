@@ -18,8 +18,10 @@ import { AdbGoggles, LinkGoggles, dataPath, type Goggles } from "#core/goggles.t
 import { Capability, Role, Topic, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
 import { isCore } from "#core/mod/manifest.ts";
 import { readInstalledLocalMod, readInstalledMods, readInstalledModsFrom, readInstalledPanel, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
-import { localPlatformBundle, planLocalMods, planMarketplace, planMarketplaceUpdates, type LocalPlan, type MarketplacePlan } from "#core/mod/plan.ts";
-import { modSource } from "#core/mod/source.ts";
+import {
+  localPlatformBundle, planLocalMods, planMarketplace, planMarketplaceUpdates,
+  type LocalPlan, type MarketplaceModSelection, type MarketplacePlan,
+} from "#core/mod/plan.ts";
 import { readLocalModRelease } from "#core/mod/compose.ts";
 import { detectLegacy, type LegacyInstall } from "#core/legacy.ts";
 import { defaultSelection, downgradeFor, platformDowngradeFor, platformUpdateFor, updateFor, type Update } from "#core/plan.ts";
@@ -36,7 +38,7 @@ import { downloadBrowserMod, downloadSelectedMod } from "./mod-proxy.ts";
 export type MarketplacePreview = { snapshot: InstalledMods | null; prepared: MarketplacePlan; bootStart: boolean; downgrade: Update | null };
 export type LocalPreview = { snapshot: InstalledMods | null; prepared: LocalPlan; bootStart: boolean; downgrade: Update | null; bundleRevision?: string };
 export const localMods: { id: string; directory: string }[] =
-  import.meta.env.DEV ? JSON.parse(import.meta.env.VITE_TG_LOCAL_MODS ?? "[]") : [];
+  import.meta.env?.DEV ? JSON.parse(import.meta.env.VITE_TG_LOCAL_MODS ?? "[]") : [];
 export const localModIds = localMods.map(({ id }) => id);
 
 export type Screen = "start" | "connecting" | "install" | "marketplace" | "working" | "overview";
@@ -631,17 +633,25 @@ class App {
     return downgrade;
   }
 
-  async previewMarketplace(urls: string[], remove: string[], updates: boolean, files: File[] = [], tags: Record<string, string> = {}): Promise<MarketplacePreview> {
+  async previewMarketplace(selections: MarketplaceModSelection[], remove: string[], updates: boolean, files: File[] = []): Promise<MarketplacePreview> {
     const goggles = this.g, link = this.link, dev = this.dev;
     if (!goggles) throw new Error("goggles disconnected");
     const snapshot = await this.previewSnapshot(goggles, link, dev);
     const bundle = await this.loadBundle();
     const platform = bundle.meta.mods.some((mod) => !isCore(mod.manifest.id)) ? localPlatformBundle(bundle) : bundle;
     const downgrade = this.previewDowngrade(snapshot, platform);
-    const exact = (source: Parameters<typeof downloadBrowserMod>[0], identity: { tag: string }) =>
-      downloadBrowserMod(source, identity.tag, this.allowUnattested);
-    const latest = (source: Parameters<typeof downloadBrowserMod>[0]) =>
-      updates ? downloadBrowserMod(source, undefined, this.allowUnattested) : downloadSelectedMod(source, tags, this.allowUnattested);
+    const exact = (source: Parameters<typeof downloadBrowserMod>[0], identity: { tag: string; sha256: string }) =>
+      downloadBrowserMod(source, identity.tag, this.allowUnattested, { sha256: identity.sha256 });
+    const latest = (source: Parameters<typeof downloadBrowserMod>[0],
+      selection?: Pick<MarketplaceModSelection, "id"> & Partial<Pick<MarketplaceModSelection, "tag" | "sha256">> &
+        { installed?: { tag: string; sha256: string } }) => {
+      if (!selection?.id) throw new Error(`Select a marketplace variant for ${source.url}.`);
+      if (updates) return downloadBrowserMod(source, undefined, this.allowUnattested, { id: selection.id,
+        installed: selection.installed,
+        compatibility: { platform: device.platform, firmware: this.fw?.version ?? null, sdk: platform.meta.sdk } });
+      if (!selection.tag || !selection.sha256) throw new Error(`Select a marketplace version for ${selection.id}.`);
+      return downloadSelectedMod({ source, ...selection, tag: selection.tag, sha256: selection.sha256 }, this.allowUnattested);
+    };
     if (updates && files.length) throw new Error("updates cannot be combined with mod ZIPs");
     const local = [];
     for (const file of files) {
@@ -655,14 +665,14 @@ class App {
     };
     const prepared = updates
       ? await planMarketplaceUpdates(platform, snapshot, remove, this.fw?.version ?? null, exact, latest, readLocal)
-      : await planMarketplace(platform, snapshot, urls.map(modSource), remove, this.fw?.version ?? null, exact, latest, local, readLocal);
+      : await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal);
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
     const bootStart = !!(await goggles.status())?.armed;
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
     return { snapshot, prepared, bootStart, downgrade };
   }
 
-  async previewLocal(ids: string[], urls: string[] = [], tags: Record<string, string> = {}): Promise<LocalPreview> {
+  async previewLocal(ids: string[], selections: MarketplaceModSelection[] = []): Promise<LocalPreview> {
     if (!localModIds.length || ids.some((id) => !localModIds.includes(id)))
       throw new Error("local mods are only available from the local development server");
     const goggles = this.g, link = this.link, dev = this.dev;
@@ -680,11 +690,15 @@ class App {
     }
     const downgrade = this.previewDowngrade(snapshot, local);
     const prepared = await planLocalMods({ ...local, source: "local" }, snapshot, ids, this.fw?.version ?? null,
-      (source, identity) => downloadBrowserMod(source, identity.tag, this.allowUnattested),
+      (source, identity) => downloadBrowserMod(source, identity.tag, this.allowUnattested, { sha256: identity.sha256 }),
       (mod) => {
         if (!snapshot) throw new Error("installed snapshot unavailable");
         return this.localRelease(snapshot, mod);
-      }, { sources: urls.map(modSource), readLatest: (source) => downloadSelectedMod(source, tags, this.allowUnattested) });
+      }, { sources: selections, readLatest: (source, selection) => {
+        if (!selection) throw new Error(`Select a marketplace variant for ${source.url}.`);
+        if (!selection.tag || !selection.sha256) throw new Error(`Select a marketplace version for ${selection.id}.`);
+        return downloadSelectedMod({ source, ...selection, tag: selection.tag, sha256: selection.sha256 }, this.allowUnattested);
+      } });
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
     const bootStart = !!(await goggles.status())?.armed;
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
