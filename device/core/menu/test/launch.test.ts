@@ -79,5 +79,5 @@ test("the More menu: core entries only, and no hidden one", () => {
   const { drive } = setup();
   assert.deepEqual(drive("line core.settings.0|100|tinkerglass|||core/bin/s|", "line core.tool.0|110|Tool|||core/bin/t||hidden|",
     "line demo.1|200|Other|||mods/demo/bin/o||app|", "more core.settings.0", "more core.tool.0", "more demo.0", "more demo.1"),
-    ["added", "added", "added", "more 1", "more 0", "more 0", "more 0"]);
+  ["added", "added", "added", "more 1", "more 0", "more 0", "more 0"]);
 });
