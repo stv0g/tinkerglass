@@ -179,6 +179,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Retaining panel-less local mods across temporary install plans | host-tested; **not yet validated** on hardware |
 | Local development temporary install replacing legacy mods | **validated on hardware**: previewed and twice applied all three local replacements, checked session health, undid the temporary install and restarted the original persistent installation |
 | Marketplace web panels | panel bridge host-tested; Background panel and PC Display encoding/relay browser-tested with mocked host and capture; USB backpressure and recovery host-tested; indexed local checkout and remote panel packaging host-tested; **not yet validated** on hardware, including screen capture and streaming |
+| External Network and Screen Cast panels | panel builds and Screen Cast transport host-tested; **not yet validated** on hardware |
 | Installed panel loading and local live reload | sandboxed iframe reload and recovery browser-tested with mocked goggles; **not yet validated** on hardware |
 | Authenticated CLI mod downloads via environment credentials | mock-tested; **not yet validated** with a private GitHub repository |
 | Local ZIP mod install, retained files and panels | host-tested; **not yet validated** on goggles |

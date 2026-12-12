@@ -1,3 +1,5 @@
+import device from "../../contract/device.json" with { type: "json" };
+
 export interface PanelManifest {
   id: string;
   name: string;
@@ -154,3 +156,7 @@ export function connectPanel(): Promise<PanelClient> {
     window.addEventListener("message", init);
   });
 }
+export const panelLimits = {
+  screencastRecordBytes: device.limits.screencast_record_max,
+  liveviewFirstFrameMs: device.liveview_clean.first_frame_ms,
+};

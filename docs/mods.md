@@ -197,6 +197,8 @@ Builds flatten source asset globs, so use `assets/<basename>` for installed asse
 there are no per-panel permissions. Configuration keys, data slots and menu entries are limited to the mod's manifest;
 data and video payloads have size limits. Video is exclusive to one panel. Close
 the client when finished. See [panel.ts](../device/sdk/panel.ts) for types.
+The SDK also exports `panelLimits.screencastRecordBytes` and
+`panelLimits.liveviewFirstFrameMs` from the platform contract for Screen Cast panels.
 
 New installs store panel files on the goggles along with their indexed metadata.
 The app reads panel files from the goggles for both local and remote mods.

@@ -164,7 +164,7 @@
         try {
           current();
           if (destroyed || token !== request) throw new Error("panel closed");
-          await control.launch({ entry: `${mod.id}.${index}`, args, replace: true, readyTimeoutMs: 10000 });
+          await control.launch({ entry: `${mod.id}.${index}`, args, replace: true, readyTimeoutMs: device.limits.link_ready_max_ms });
         } finally { if (!existing) await control.close(); }
       },
       openVideo: async () => {
