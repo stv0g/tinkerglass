@@ -16,12 +16,11 @@ import { VALIDATORS_PATH, writeValidators } from "./genschema.ts";
 import { alias, commands, DEV, MOD, register, ROOT, type Args, type Out } from "./registry.ts";
 import "./web.ts";
 
-function parseCommandArgs(cmd: string, argv: string[], json: boolean, positionalOnlyAt = argv.length): Args {
+function parseCommandArgs(cmd: string, argv: string[], json: boolean): Args {
   const flags = new Map<string, string | true>();
   const pos: string[] = [];
   const modRemovals: (string | true)[] = [];
-  for (const [i, a] of argv.entries()) {
-    if (i >= positionalOnlyAt) { pos.push(a); continue; }
+  for (const a of argv) {
     if (a.startsWith("--")) {
       const eq = a.indexOf("=");
       if (eq > 0) {
@@ -165,16 +164,23 @@ function output(json: boolean): Out {
   };
 }
 
-function installAction(node: CommanderCommand, name: string, argv: string[], setExitCode: (code: number) => void) {
+/** Commander's `usage()` is what follows the command path in the registered usage. */
+function usageArgs(name: string, usage: string): string {
+  const skip = new Set([...name.split(" "), "dev", "mod"]);
+  const words = usage.split(" ").slice(1);
+  while (words.length && skip.has(words[0])) words.shift();
+  return words.join(" ");
+}
+
+function installAction(node: CommanderCommand, name: string, literal: string[], setExitCode: (code: number) => void) {
   const c = commands[name];
   if (!c) return;
-  node.description(c.summary);
+  node.description(c.summary).usage(usageArgs(name, c.usage));
   node.allowExcessArguments();
   node.action(async function (this: CommanderCommand) {
     const json = this.optsWithGlobals().json === true;
-    const separator = argv.indexOf("--");
-    const literalCount = separator < 0 ? 0 : argv.length - separator - 1;
-    const a = parseCommandArgs(name, this.args, json, this.args.length - literalCount);
+    const a = parseCommandArgs(name, this.args, json);
+    a.pos.push(...literal);
     const out = output(json);
     try {
       const code = await c.run(a, out);
@@ -187,7 +193,36 @@ function installAction(node: CommanderCommand, name: string, argv: string[], set
   });
 }
 
-function createProgram(argv: string[], setExitCode: (code: number) => void): CommanderCommand {
+/** Every command name and each of its leading parts: "mod proxy yank add" → "mod", "mod proxy", … */
+function commandPaths(): Set<string> {
+  const paths = new Set(["help", "dev", "mod"]);
+  for (const name of Object.keys(commands)) {
+    const parts = name.split(" ");
+    for (let i = 1; i <= parts.length; i++) paths.add(parts.slice(0, i).join(" "));
+  }
+  return paths;
+}
+
+/**
+ * Move the command name in front of any options so Commander routes `tg --serial=S status` and
+ * `tg dev --serial=S shell` like `tg status --serial=S`.
+ */
+function splitCommandPath(argv: string[]): { path: string[]; rest: string[] } {
+  const known = commandPaths();
+  const path: string[] = [];
+  const rest: string[] = [];
+  let routing = true;
+  for (const a of argv) {
+    if (routing && !a.startsWith("-") && known.has([...path, a].join(" "))) path.push(a);
+    else {
+      rest.push(a);
+      if (!a.startsWith("-")) routing = false;
+    }
+  }
+  return { path, rest };
+}
+
+function createProgram(argv: string[], literal: string[], setExitCode: (code: number) => void): CommanderCommand {
   const json = argv.some((arg) => arg === "--json" || arg.startsWith("--json="));
   let jsonHelpWritten = false;
   const program = new CommanderCommand()
@@ -207,14 +242,15 @@ function createProgram(argv: string[], setExitCode: (code: number) => void): Com
     })
     .exitOverride();
   const paths = new Map<string, CommanderCommand>([["", program]]);
-  const getPath = (name: string): CommanderCommand => {
+  const getPath = (name: string, hidden = false): CommanderCommand => {
     let parent = program;
     let path = "";
-    for (const part of name.split(" ")) {
+    const parts = name.split(" ");
+    for (const [i, part] of parts.entries()) {
       path = path ? `${path} ${part}` : part;
       let node = paths.get(path);
       if (!node) {
-        node = parent.command(part).allowUnknownOption();
+        node = parent.command(part, { hidden: hidden && i === parts.length - 1 }).allowUnknownOption();
         paths.set(path, node);
       }
       parent = node;
@@ -222,11 +258,11 @@ function createProgram(argv: string[], setExitCode: (code: number) => void): Com
     return parent;
   };
 
-  for (const name of Object.keys(commands)) installAction(getPath(name), name, argv, setExitCode);
+  for (const name of Object.keys(commands)) installAction(getPath(name, commands[name].hidden), name, literal, setExitCode);
   const showHelp = function (this: CommanderCommand) {
     help(output(this.optsWithGlobals().json === true));
   };
-  getPath("help").description("list all commands").action(showHelp);
+  getPath("help").description("list all commands").allowExcessArguments().action(showHelp);
   const fallback = function (this: CommanderCommand, name: string) {
     const json = this.optsWithGlobals().json === true;
     const unknown = this.args.find((arg) => !arg.startsWith("-"));
@@ -257,17 +293,22 @@ function createProgram(argv: string[], setExitCode: (code: number) => void): Com
 
 export async function main(argv: string[]): Promise<number> {
   let exitCode = 0;
-  const program = createProgram(argv, (code) => { exitCode = code; });
+  // what follows `--` reaches the handler untouched; Commander never sees it (it would act on --help there)
+  const separator = argv.indexOf("--");
+  const head = separator < 0 ? argv : argv.slice(0, separator);
+  const literal = separator < 0 ? [] : argv.slice(separator + 1);
+  const program = createProgram(head, literal, (code) => { exitCode = code; });
+  const { path, rest } = splitCommandPath(head);
   try {
-    await program.parseAsync(argv, { from: "user" });
+    await program.parseAsync([...path, ...rest], { from: "user" });
     return exitCode;
   } catch (e) {
-    if (e instanceof CommanderError && e.code === "commander.helpDisplayed") return 0;
+    if (e instanceof CommanderError && (e.code === "commander.helpDisplayed" || (e.code === "commander.help" && e.exitCode === 0))) return 0;
     const msg = e instanceof Error ? e.message : String(e);
-    const json = argv.some((arg) => arg === "--json" || arg.startsWith("--json="));
+    const json = head.some((arg) => arg === "--json" || arg.startsWith("--json="));
     const out = output(json);
     if (e instanceof CommanderError && e.code === "commander.unknownCommand") {
-      const unknown = msg.match(/unknown command ['"]([^'"]+)['"]/)?.[1] ?? msg;
+      const unknown = [...path, msg.match(/unknown command ['"]([^'"]+)['"]/)?.[1] ?? msg].join(" ");
       out(`unknown command: ${unknown} (see ./tg help)`, { ok: false, error: `unknown command ${unknown}` });
       return 2;
     }

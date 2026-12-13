@@ -140,6 +140,22 @@ test("Commander reports unknown command paths in JSON", () => {
   }
 });
 
+test("Commander routes options before the command and keeps usage and aliases in help", () => {
+  const cli = join(REPO, "host/cli/src/main.ts");
+  const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
+  const nested = run("mod", "proxy", "yank", "nonsense", "--json");
+  assert.equal(nested.status, 2, nested.stderr);
+  assert.deepEqual(JSON.parse(nested.stdout), { ok: false, error: "unknown command mod proxy yank nonsense" });
+  const early = run("--serial=S", "help", "--json");
+  assert.equal(early.status, 0, early.stderr);
+  assert.equal(JSON.parse(early.stdout).ok, true);
+  const implicit = run("mod", "proxy", "yank", "help", "add");
+  assert.equal(implicit.status, 0, implicit.stderr);
+  assert.match(run("config", "--help").stdout, /Usage: tg config <mod> \[key=value \.\.\.\]/);
+  assert.doesNotMatch(run("--help").stdout, /^ {2}build /m);
+  assert.equal(run("build", "--help").status, 0);
+});
+
 test("Commander help uses JSON output when requested", () => {
   const cli = join(REPO, "host/cli/src/main.ts");
   for (const args of [
