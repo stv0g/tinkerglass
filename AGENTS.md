@@ -96,7 +96,7 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 ## Definition of done
 
 - `pnpm typecheck`, `pnpm test`, `./tg dev build --experimental`, `svelte-check` and the service
-  worker's `tsc` pass, and `device/sdk/tg_contract.h` and each `mods/<id>/gen/tg_<id>_contract.h` are committed as the build regenerated them (CI runs the same).
+  worker's `tsc` pass, and `device/sdk/tg_contract.h` is committed as the build regenerated it (CI runs the same).
 - New device paths, labels or limits are in `contract/` (platform) or the mod's `contract.json` (one mod's), not in code.
 - Behaviour that changes safety (boot, supervisor, install) has a host test in
   `device/runtime/tgd/test` or `host/core/test`.
