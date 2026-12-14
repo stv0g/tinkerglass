@@ -214,10 +214,6 @@ component that takes a `client: PanelClient` prop (`import type { PanelClient } 
 calls `connectPanel()` from `#tg/panel` in the iframe, mounts the component with the client, and
 may import shared styles from `#tg/panel.css`.
 
-The in-tree Network and Screen Cast panels are legacy site-bundled panels, not standalone
-release panels. They use `web/LegacyPanel.svelte` and their manifests do not declare
-`web.panel`; an app without those bundled panels shows generic settings instead.
-
 Build and pack a standalone panel with:
 
 ```sh
