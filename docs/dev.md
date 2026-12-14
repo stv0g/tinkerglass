@@ -169,7 +169,7 @@ Remote mod details use `/mod/<host>/<owner>/<repo>/<tag>`. Static hosts must rew
 paths to `fallback.html` without redirecting the browser. The build supplies Cloudflare
 Workers `_redirects` rules; other hosts need equivalent rewrites, including the configured
 `--base` path. Local checkout details use `/mod/local/<directory>`, or `/mod/local` when
-`mods/` itself is a checkout; those paths also need the rewrite. `tg web --pr` handles these
+`mods-external/` itself is a checkout; those paths also need the rewrite. `tg web --pr` handles these
 paths itself.
 
 With installed mods, `tg dev push --preview` previews a temporary install.
