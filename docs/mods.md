@@ -413,7 +413,7 @@ range covering the firmware, and its code must respect those constraints.
 
 | Command | Does |
 |---|---|
-| `tg dev check [mod ...]` | check optional mods in this tree (`mods/*`) against N3 |
+| `tg dev check [mod ...]` | check the mod checkouts in `mods-external/` against N3 |
 | `tg dev check --dir=<mod checkout>` | check a standalone checkout: `mod.json` and its C/C++ sources (test directories are skipped) |
 | `tg dev check --release=<tinkerglass-mod.zip>` | check a built release archive: manifest plus ELF architecture, dependencies, exports and embedded SDK |
 | `tg dev check --target=g3 ...` | use the G3 profile instead of N3 (`--firmware=<version>` overrides its firmware version) |
