@@ -152,6 +152,11 @@ test("Commander routes options before the command and keeps usage and aliases in
   const rooted = run("--serial=S", "nonsense", "--json");
   assert.equal(rooted.status, 2, rooted.stderr);
   assert.deepEqual(JSON.parse(rooted.stdout), { ok: false, error: "unknown command nonsense" });
+  const topic = run("dev", "help", "nonsense", "--json");
+  assert.equal(topic.status, 2, topic.stderr);
+  assert.deepEqual(JSON.parse(topic.stdout), { ok: false, error: "unknown command dev nonsense" });
+  const separated = run("dev", "--", "proto", "--ts-only");
+  assert.equal(separated.status, 0, separated.stderr);
   const early = run("--serial=S", "help", "--json");
   assert.equal(early.status, 0, early.stderr);
   assert.equal(JSON.parse(early.stdout).ok, true);

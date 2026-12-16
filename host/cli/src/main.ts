@@ -207,7 +207,7 @@ function commandPaths(): Set<string> {
  * Move the command name in front of any options so Commander routes `tg --serial=S status` and
  * `tg dev --serial=S shell` like `tg status --serial=S`.
  */
-function splitCommandPath(argv: string[]): { path: string[]; rest: string[] } {
+function splitCommandPath(argv: string[], tail: string[]): { path: string[]; rest: string[]; literal: string[] } {
   const known = commandPaths();
   const path: string[] = [];
   const rest: string[] = [];
@@ -219,7 +219,10 @@ function splitCommandPath(argv: string[]): { path: string[]; rest: string[] } {
       if (!a.startsWith("-")) routing = false;
     }
   }
-  return { path, rest };
+  // `tg -- status` and `tg dev -- shell` still name the command; the rest after `--` stays literal
+  let used = 0;
+  while (routing && used < tail.length && !tail[used].startsWith("-") && known.has([...path, tail[used]].join(" "))) path.push(tail[used++]);
+  return { path, rest, literal: tail.slice(used) };
 }
 
 function createProgram(argv: string[], literal: string[], setExitCode: (code: number) => void): CommanderCommand {
@@ -269,7 +272,14 @@ function createProgram(argv: string[], literal: string[], setExitCode: (code: nu
     const [unknown, topic] = this.args.filter((arg) => !arg.startsWith("-"));
     // a group with an action loses Commander's implicit `help <command>`
     if (unknown === "help" && this.commands.length) {
-      (this.commands.find((c) => c.name() === topic) ?? this).help();
+      const target = topic === undefined ? this : this.commands.find((c) => c.name() === topic);
+      if (target) {
+        target.help();
+        return;
+      }
+      const missing = name ? `${name} ${topic}` : topic;
+      output(json)(`unknown command: ${missing} (see ./tg help)`, { ok: false, error: `unknown command ${missing}` });
+      setExitCode(2);
       return;
     }
     if (!unknown) {
@@ -303,9 +313,8 @@ export async function main(argv: string[]): Promise<number> {
   // what follows `--` reaches the handler untouched; Commander never sees it (it would act on --help there)
   const separator = argv.indexOf("--");
   const head = separator < 0 ? argv : argv.slice(0, separator);
-  const literal = separator < 0 ? [] : argv.slice(separator + 1);
+  const { path, rest, literal } = splitCommandPath(head, separator < 0 ? [] : argv.slice(separator + 1));
   const program = createProgram(head, literal, (code) => { exitCode = code; });
-  const { path, rest } = splitCommandPath(head);
   try {
     await program.parseAsync([...path, ...rest], { from: "user" });
     return exitCode;
