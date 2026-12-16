@@ -228,6 +228,7 @@ function createProgram(argv: string[], literal: string[], setExitCode: (code: nu
   const program = new CommanderCommand()
     .name("tg")
     .description("tinkerglass CLI")
+    .allowUnknownOption()
     .option("--json", "write machine-readable output")
     .configureOutput({
       writeOut: (text) => {
@@ -265,7 +266,12 @@ function createProgram(argv: string[], literal: string[], setExitCode: (code: nu
   getPath("help").description("list all commands").allowExcessArguments().action(showHelp);
   const fallback = function (this: CommanderCommand, name: string) {
     const json = this.optsWithGlobals().json === true;
-    const unknown = this.args.find((arg) => !arg.startsWith("-"));
+    const [unknown, topic] = this.args.filter((arg) => !arg.startsWith("-"));
+    // a group with an action loses Commander's implicit `help <command>`
+    if (unknown === "help" && this.commands.length) {
+      (this.commands.find((c) => c.name() === topic) ?? this).help();
+      return;
+    }
     if (!unknown) {
       help(output(json));
       return;
@@ -279,13 +285,14 @@ function createProgram(argv: string[], literal: string[], setExitCode: (code: nu
   program.allowExcessArguments().action(function (this: CommanderCommand) {
     fallback.call(this, "");
   });
-  for (const [name, description] of [["dev", "develop tinkerglass"], ["mod", "mod marketplace commands"]]) {
+  const descriptions: Record<string, string> = { dev: "develop tinkerglass", mod: "mod marketplace commands" };
+  for (const name of [...Object.keys(descriptions), ...paths.keys()]) {
+    if (!name || name === "help" || commands[name]) continue;
     const group = getPath(name);
-    if (!commands[name]) {
-      group.description(description).allowExcessArguments().action(function (this: CommanderCommand) {
-        fallback.call(this, name);
-      });
-    }
+    if (descriptions[name]) group.description(descriptions[name]);
+    group.allowExcessArguments().action(function (this: CommanderCommand) {
+      fallback.call(this, name);
+    });
   }
 
   return program;

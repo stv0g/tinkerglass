@@ -146,6 +146,12 @@ test("Commander routes options before the command and keeps usage and aliases in
   const nested = run("mod", "proxy", "yank", "nonsense", "--json");
   assert.equal(nested.status, 2, nested.stderr);
   assert.deepEqual(JSON.parse(nested.stdout), { ok: false, error: "unknown command mod proxy yank nonsense" });
+  const grouped = run("mod", "proxy", "yank", "--repo=o/r", "nonsense", "--json");
+  assert.equal(grouped.status, 2, grouped.stderr);
+  assert.deepEqual(JSON.parse(grouped.stdout), { ok: false, error: "unknown command mod proxy yank nonsense" });
+  const rooted = run("--serial=S", "nonsense", "--json");
+  assert.equal(rooted.status, 2, rooted.stderr);
+  assert.deepEqual(JSON.parse(rooted.stdout), { ok: false, error: "unknown command nonsense" });
   const early = run("--serial=S", "help", "--json");
   assert.equal(early.status, 0, early.stderr);
   assert.equal(JSON.parse(early.stdout).ok, true);
