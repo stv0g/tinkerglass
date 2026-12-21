@@ -180,21 +180,28 @@ const TYPES: Record<string, string> = {
   ".webmanifest": "application/manifest+json",
 };
 
+const STATUS_TEXT: Record<number, string> = { 400: "bad request", 404: "not found" };
+
+/** The file of a prerendered SvelteKit site that answers `url` (a path without its query), or the status to send instead. */
+export function siteFile(dir: string, url: string): { file: string; type: string } | { status: number } {
+  const root = normalize(dir + sep);
+  try { url = decodeURIComponent(url); } catch { return { status: 400 }; }
+  let p = normalize(join(root, url));
+  if (!p.startsWith(root)) return { status: 403 };
+  if (existsSync(p) && statSync(p).isDirectory()) p = join(p, "index.html");
+  if (!existsSync(p) && existsSync(`${p}.html`)) p = `${p}.html`;
+  if (!existsSync(p) && /^\/mod\/(?:local(?:\/[^/]+)?|installed\/[^/]+|[^/]*\.[^/]+\/[^/]+\/[^/]+(?:\/[^/]+)?)\/?$/.test(url)) p = join(root, "fallback.html");
+  if (!existsSync(p)) return { status: 404 };
+  return { file: p, type: TYPES[extname(p)] ?? "application/octet-stream" };
+}
+
 /** Minimal static server for a prerendered SvelteKit site. */
 export function staticServer(dir: string) {
-  const root = normalize(dir + sep);
   return createServer((req, res) => {
-    let url: string;
-    try { url = decodeURIComponent((req.url ?? "/").split("?")[0]); }
-    catch { res.writeHead(400).end("bad request"); return; }
-    let p = normalize(join(root, url));
-    if (!p.startsWith(root)) { res.writeHead(403).end(); return; }
-    if (existsSync(p) && statSync(p).isDirectory()) p = join(p, "index.html");
-    if (!existsSync(p) && existsSync(`${p}.html`)) p = `${p}.html`;
-    if (!existsSync(p) && /^\/mod\/(?:local(?:\/[^/]+)?|installed\/[^/]+|[^/]*\.[^/]+\/[^/]+\/[^/]+(?:\/[^/]+)?)\/?$/.test(url)) p = join(root, "fallback.html");
-    if (!existsSync(p)) { res.writeHead(404).end("not found"); return; }
-    res.writeHead(200, { "content-type": TYPES[extname(p)] ?? "application/octet-stream", "cache-control": "no-store" });
-    res.end(readFileSync(p));
+    const found = siteFile(dir, (req.url ?? "/").split("?")[0]);
+    if ("status" in found) { res.writeHead(found.status).end(STATUS_TEXT[found.status]); return; }
+    res.writeHead(200, { "content-type": found.type, "cache-control": "no-store" });
+    res.end(readFileSync(found.file));
   });
 }
 

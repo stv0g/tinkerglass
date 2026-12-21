@@ -27,3 +27,8 @@ __pycache__/
 *.pyc
 /result
 rootfs/
+
+# desktop app (host/desktop)
+host/desktop/payload/
+host/desktop/.hutch/
+host/desktop/artifacts/

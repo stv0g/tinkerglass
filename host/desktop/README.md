@@ -1,0 +1,56 @@
+# tinkerglass desktop (Electrobun)
+
+A tray app: the CLI and the web app in one. It starts with only a tray icon (no window, no Dock icon); the tray menu
+shows `tg status` (goggles connected, tinkerglass version and whether it runs, mods, battery; refreshed every 30 s while
+the web app is closed, and by "Refresh status"), opens the web app, and quits. One Bun process holds all of it: the
+CLI's code (host/cli, bundled from the sources by Electrobun, no copy of it) runs `tg status` in-process and the site is
+served from `Resources/app/site` on the fixed `http://127.0.0.1:5199`, which the web app opens in a bundled Chromium (CEF)
+window. `TG_OPEN=1` opens it at start. The CLI's `main` writes its output through one global: one command at a time.
+
+Icons are rendered from `docs/images/mark.svg` by `node scripts/icons.mjs` (needs inkscape; the outputs, `icon.iconset`,
+`icon.png`, `icon-win.png` and `assets/tray.png`, are committed): the app icon is the mark on rounded corners, the tray icon a template image.
+
+## WebUSB in CEF
+
+CEF has the WebUSB API but no device chooser: `requestDevice()` rejects after about 1 ms with "No device selected".
+Cause (Chromium source): `ChromeUsbDelegate::RunChooser` ends in `chrome::ShowDeviceChooserDialog`, a bubble anchored
+to a `Browser` window; `FindBrowserWithTab` finds none for Electrobun's Alloy-style, native-parent browsers, so the
+chooser is dropped. CEF's permission handler has no USB type, and the DevTools `DeviceAccess` domain sees no prompt.
+
+Everything else of the native WebUSB works, once the profile holds a grant: `getDevices()` returns the goggles, and
+open, configuration, claims and transfers are Chromium's. So the app grants up front and only fakes the chooser:
+
+- `seed-usb.js` writes `profile.content_settings.exceptions.usb_chooser_data["http://127.0.0.1:5199,*"]` into CEF's
+  `Preferences`, for DJI's default identity (`2ca3:0020`, serial `987654321ABCDEF`) and the DJI devices on the bus (a grant
+  matches vendor, product and serial exactly). **A grant needs a CEF restart to take effect**: Chromium reads the profile
+  once at start and rewrites it at exit, so a file written while it runs is ignored and then overwritten. So at start the
+  main process checks the profile on disk; if a grant is missing it starts `seed-usb.js` as a detached helper and quits,
+  the helper waits for it to exit, writes the grants and starts the app again (`TG_SEEDED=1` stops a loop). That happens on
+  the first start and when goggles with a new serial are plugged in at start; every other start has the grants already.
+  Plain JavaScript and Electrobun's own path (`<base>/<identifier>/<channel>/CEF`), so the same on every platform.
+- `src/bun/usb-shim.js` (the window's preload) replaces `requestDevice()` with a modal listing the granted devices that
+  match the filters; nothing else of `navigator.usb` is touched.
+- Goggles with a serial the seed doesn't know (not plugged in at start, not DJI's default) need an app restart.
+- No service worker runs (the proxy answers 404 for it): it would serve the page from its cache, and the preload is
+  injected only into pages from the network.
+
+Platforms. Checked: macOS arm64 (Chromium 156, dev build): fresh profile, restart cycle, Connect in the app through the
+modal. Written from Electrobun's source, not run: the profile paths (`~/.cache/…` on Linux, `%LOCALAPPDATA%\…` on Windows),
+`launcher.exe` as the restart target, a detached helper surviving the app's exit on Windows (a job object could take it
+down), `koffi` (the Windows WinUSB link of `tg`) under the bundle's bun. Elsewhere: on Windows a grant can only match a
+serial Chromium reads, and `usb` (libusb) reads serials only from devices with a WinUSB/libusbK driver, so there the
+default identity does the work; Chromium and `tg` need the same driver (Zadig) or udev rule as in a browser. The
+installed (self-extracting) app is unchecked, too.
+
+```sh
+cd host/desktop
+node prepare.mjs                        # payload/: package.json, site (host/web/build), usb and koffi
+hutch install && hutch electrobun sync  # Hutch: curl -fsSL https://hutch.blackboard.sh/hutch/install.sh | sh
+hutch electrobun dev                    # or: build --env=stable → artifacts/ (dmg, update archive)
+```
+
+The CLI is the same bundle: `src/bun/index.ts` runs `host/cli/src/main.ts` when Bun runs it directly (the main thread) and the
+tray app (`app.ts`) in the launcher's Worker. `TG_PACKAGED` is defined for the bundle, so `host/cli` is the installed package
+there: its root, `Resources/app`, holds `package.json`, `site` and `node_modules` (`usb`, `koffi`).
+`<bun> <Resources>/app/bun/index.js status` (macOS: `Contents/MacOS/bun Contents/Resources/app/bun/index.js status`).
+Bun has no `module.registerHooks`, so the tools of external mods don't run there.
