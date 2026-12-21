@@ -1,0 +1,102 @@
+# The desktop app (host/desktop: Electrobun, a tray app with the CLI and the web app in a bundled Chromium), built on
+# each platform it runs on. Called by ci.yml (every push to main and pull request: canary builds, kept as artifacts)
+# and release.yml (a v* tag: stable builds, attached to the release). It needs the built site (the web app with the
+# device bundles inside) as an artifact of the calling run. Hutch builds only for the OS and architecture it runs on.
+#
+# Artifacts: desktop-<target>, one installer each: tinkerglass-desktop-<version>-<target>.dmg (macOS), .zip (Windows: the
+# setup), .tar.gz (Linux: the installer). Not signed or notarized: macOS and Windows warn at the first start.
+name: Desktop
+on:
+  workflow_call:
+    inputs:
+      site-artifact:
+        description: Artifact with the built site (host/web/build)
+        type: string
+        default: site
+      channel:
+        description: Electrobun channel; stable for a release, canary otherwise (own app name and data folder)
+        type: string
+        default: canary
+      version-suffix:
+        description: "'none' for the plain package.json version, else <version>-pr-<n>-<commit> or <version>-dev-<commit>"
+        type: string
+        default: auto
+      retention-days:
+        type: number
+        default: 14
+permissions:
+  contents: read
+env:
+  ELECTROBUN_VERSION: 2.0.8   # npm's `electrobun` fetches the Hutch that goes with it; hutch.config.ts pins the same
+jobs:
+  build:
+    name: Desktop · ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: macos-arm64, runner: macos-latest }
+          - { target: macos-x64, runner: macos-15-intel }
+          - { target: linux-x64, runner: ubuntu-latest }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm }
+          - { target: win-x64, runner: windows-latest }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      # esbuild, and the native usb and koffi that host/desktop/prepare.mjs puts into the app
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.site-artifact }}
+          path: host/web/build
+      - name: The file name version
+        id: version
+        env:
+          SUFFIX: ${{ inputs.version-suffix }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if [ "$SUFFIX" = auto ]; then
+            if [ -n "$PR" ]; then SUFFIX="pr-${PR}-${HEAD_SHA::7}"; else SUFFIX="dev-${GITHUB_SHA::7}"; fi
+          fi
+          if [ "$SUFFIX" != none ]; then version="$version-$SUFFIX"; fi
+          echo "label=$version" >> "$GITHUB_OUTPUT"
+      - name: The app payload (compiled CLI, site, usb)
+        run: node host/desktop/prepare.mjs
+      - name: Build the app
+        working-directory: host/desktop
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: npx --yes "electrobun@${ELECTROBUN_VERSION}" build "--env=${CHANNEL}"
+      - name: Collect the installer
+        env:
+          LABEL: ${{ steps.version.outputs.label }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p out/desktop
+          for f in host/desktop/artifacts/*; do
+            case "$f" in
+              *.dmg) ext=dmg ;;
+              *Setup*.zip) ext=zip ;;
+              *Setup*.tar.gz) ext=tar.gz ;;
+              *) continue ;;
+            esac
+            cp "$f" "out/desktop/tinkerglass-desktop-${LABEL}-${TARGET}.${ext}"
+          done
+          ls -l out/desktop
+          test -n "$(ls out/desktop)" || { echo "::error::no installer in host/desktop/artifacts"; ls -l host/desktop/artifacts; exit 1; }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.target }}
+          path: out/desktop/*
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days }}

@@ -1,5 +1,6 @@
 # Tag v* → GitHub release: one zip with the device bundle and the web app to run locally (host/release),
-# and the npm package `tinkerglass` (the compiled CLI with that bundle and site inside: `npm i -g tinkerglass`).
+# and the npm package `tinkerglass` (the compiled CLI with that bundle and site inside: `npm i -g tinkerglass`);
+# the desktop app's installers (desktop.yml, built on each platform from that site) are added to the release when done.
 # Publishing to npm is trusted publishing (OIDC, no token): the package's trusted publisher on npmjs.com
 # names this repository and this workflow file (release.yml).
 name: Release
@@ -66,9 +67,39 @@ jobs:
           files: |
             out/tinkerglass-*.zip
           generate_release_notes: true
+      # the site the release zip has: the desktop app builds embed it
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-site
+          path: host/web/build
+          retention-days: 1
       # trusted publishing needs npm 11.5.1 or newer; a prerelease version needs a tag other than latest
       - name: Publish to npm
         run: |
           npm install --global npm@^11.5.1
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then tag=next; else tag=latest; fi
           npm publish ./out/npm --provenance --access public --tag "$tag"
+  # the desktop app: after the release exists, so a platform that fails to build leaves the rest published
+  desktop:
+    needs: release
+    uses: ./.github/workflows/desktop.yml
+    with:
+      site-artifact: release-site
+      channel: stable
+      version-suffix: none
+  release-desktop:
+    needs: desktop
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: out/desktop
+      - name: Attest desktop installers
+        uses: actions/attest@v4
+        with:
+          subject-path: out/desktop/*
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: out/desktop/*

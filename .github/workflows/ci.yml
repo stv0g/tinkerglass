@@ -2,7 +2,8 @@
 # built through its PR, not twice; a branch without a PR gets a run by hand: Actions → CI → Run
 # workflow, or `gh workflow run ci.yml --ref <branch>`). The "bundle" artifact is what
 # `pnpm tg dev push --pr=<n>` and `pnpm tg web` (without an NDK) download; "site" is what
-# `pnpm tg web --pr=<n>` serves locally. Artifacts expire after 14 days.
+# `pnpm tg web --pr=<n>` serves locally; the desktop-<target> artifacts are the desktop app's installers
+# (desktop.yml). Artifacts expire after 14 days.
 #
 # PR builds are versioned <version>-pr-<n>-<commit> (TG_VERSION_SUFFIX), the others, like local
 # builds, <version>-dev-<commit>, so the goggles, logs and app tell them from releases and each other.
@@ -125,6 +126,14 @@ jobs:
           name: pr
           path: pr/number
           retention-days: 14
+  # the desktop app (host/desktop) on every platform with this run's site; the installers are the desktop-<target>
+  # artifacts (canary channel: its own app name and data folder, apart from a release's)
+  desktop:
+    needs: build
+    uses: ./.github/workflows/desktop.yml
+    with:
+      site-artifact: site
+      channel: canary
   # the same tests in host/dev/Dockerfile's container, the way Windows and macOS developers run
   # them (pnpm tg dev test): keeps that image and the copy-and-install script working
   container-tests:
