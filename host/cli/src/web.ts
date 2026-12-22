@@ -22,7 +22,7 @@ import { headCiBundle } from "./ci.ts";
 import { watchLocalMods } from "./local-watch.ts";
 import { proxyDirOptions, proxyOptions, type ProxyOpts } from "./proxy-options.ts";
 import { embeddedSite } from "./packaged.ts";
-import { act, allowEmpty, csv, ghRepo, INSTALLED, int, packageVersion, program, requireCheckout, ROOT } from "./registry.ts";
+import { act, allowEmpty, csv, ghRepo, INSTALLED, int, type Out, packageVersion, program, requireCheckout, ROOT } from "./registry.ts";
 import { InvalidArgumentError, Option } from "commander";
 
 const WEB = join(ROOT, "host/web");
@@ -37,9 +37,10 @@ export function devServerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, NODE_ENV: "development" };
 }
 
-export function launchVite(env: NodeJS.ProcessEnv): ChildProcess {
+/** The dev server; `open: false` for a caller with a window of its own, which also wants the one address it can name (127.0.0.1). */
+export function launchVite(env: NodeJS.ProcessEnv, open = true): ChildProcess {
   const vite = join(ROOT, "node_modules/vite/bin/vite.js");
-  return spawn(process.execPath, [vite, "dev", "--open", "/app/"], { cwd: WEB, env, stdio: "inherit" });
+  return spawn(process.execPath, [vite, "dev", ...(open ? ["--open", "/app/"] : ["--host", "127.0.0.1", "--strictPort"])], { cwd: WEB, env, stdio: "inherit" });
 }
 
 async function serveLocalMods(dirs: string[], env: NodeJS.ProcessEnv, out: (s: string) => void, experimental: boolean, platform: string): Promise<number> {
@@ -160,6 +161,35 @@ async function placeBundles(zips: string[], coreOnly: boolean): Promise<void> {
   for (const [name, data] of files) writeFileSync(join(dir, name), data);
 }
 
+/** The bundles a site is made with, into static/bundle: the given zips, else built with the NDK (core-only for a static site), else this commit's CI bundle. */
+export async function provideBundles(opts: Pick<WebOpts, "bundle" | "platform" | "experimental">, coreOnly: boolean, out: Out, json: boolean): Promise<void> {
+  const zips = [...(opts.bundle ?? [])], platforms = [...(opts.platform ?? [])];
+  if (!platforms.length) platforms.push(targetPlatform());
+  if (!zips.length) {
+    if (findNdk()) {
+      out("building the mods…");
+      for (const platform of platforms) zips.push(join(ROOT, (await build(ROOT, { platform, coreOnly, experimental: !!opts.experimental, log: json ? undefined : (s) => out(`  ${s}`) })).zip));
+    } else {
+      out("no Android NDK: using the CI bundle of this commit…");
+      for (const platform of platforms) zips.push(headCiBundle(ROOT, undefined, platform).zip);
+    }
+  }
+  await placeBundles(zips, coreOnly);
+}
+
+/** The static site (host/web/build) with its device bundles: what CI deploys, and what the desktop app carries. */
+export async function buildSite(opts: WebOpts, out: Out, json: boolean): Promise<void> {
+  const env = { ...process.env };
+  setProxyEnv(opts, env);
+  await provideBundles(opts, true, out, json);
+  if (opts.base !== undefined) env.TG_BASE = opts.base;
+  if (opts.sourcePr !== undefined) { env.VITE_TG_SOURCE = "preview"; env.VITE_TG_PR = opts.sourcePr; }
+  rmSync(join(WEB, "build"), { recursive: true, force: true });
+  // vite's own entry through this Node (node_modules/.bin/vite is a shell script, vite.cmd on Windows)
+  execFileSync(process.execPath, [join(ROOT, "node_modules/vite/bin/vite.js"), "build"], { cwd: WEB, env, stdio: json ? "ignore" : "inherit" });
+  out("static site in host/web/build", { ok: true, dir: "host/web/build" });
+}
+
 /** Download an artifact of the newest successful CI run of a PR into a temp dir. */
 function prArtifact(pr: string, name: string, repo: string[]): { dir: string; sha: string } {
   const sha = execFileSync("gh", ["pr", "view", pr, ...repo, "--json", "headRefOid", "-q", ".headRefOid"]).toString().trim();
@@ -275,11 +305,11 @@ web.action(act<WebOpts>(async ({ opts, out, json }) => {
       const url = `http://localhost:${port}/app/`, version = packageVersion();
       return await serveStatic(site, port, () => out(`tinkerglass ${version} at ${url} ; Ctrl-C to stop`, { ok: true, url, version }));
     }
+    if (opts.build) { await buildSite(opts, out, json); return 0; }
     setProxyEnv(opts, env);
-    const staticBuild = !!opts.build;
     const modsRoot = join(ROOT, "mods-external");
     const ndk = !!findNdk();
-    const found = staticBuild || opts.bundle || opts.pr !== undefined ? [] : localBuildModDirs(ROOT);
+    const found = opts.bundle || opts.pr !== undefined ? [] : localBuildModDirs(ROOT);
     if (found.length && !ndk) out("no Android NDK: local mods in ./mods-external are not built");
     const localMods = ndk ? found : [];
     const dirs = localMods.length ? [modsRoot] : [];
@@ -293,29 +323,12 @@ web.action(act<WebOpts>(async ({ opts, out, json }) => {
         { ok: true, url: `http://localhost:${port}/app/`, sha });
       try { return await serveStatic(dir, port, ready); } finally { rmSync(dir, { recursive: true, force: true }); }
     }
-    const zips = [...(opts.bundle ?? [])], platforms = [...(opts.platform ?? [])];
+    const platforms = [...(opts.platform ?? [])];
     if (!platforms.length) platforms.push(targetPlatform());
-    if (!zips.length) {
-      if (ndk) {
-        out("building the mods…");
-        for (const platform of platforms) zips.push(join(ROOT, (await build(ROOT, { platform, coreOnly: staticBuild, experimental: !!opts.experimental, log: json ? undefined : (s) => out(`  ${s}`) })).zip));
-      } else {
-        out("no Android NDK: using the CI bundle of this commit…");
-        for (const platform of platforms) zips.push(headCiBundle(ROOT, undefined, platform).zip);
-      }
-    }
-    await placeBundles(zips, staticBuild);
+    await provideBundles(opts, false, out, json);
 
     if (opts.base !== undefined) env.TG_BASE = opts.base;
     if (opts.sourcePr !== undefined) { env.VITE_TG_SOURCE = "preview"; env.VITE_TG_PR = opts.sourcePr; }
-    // vite's own entry through this Node (node_modules/.bin/vite is a shell script, vite.cmd on Windows)
-    const vite = [join(ROOT, "node_modules/vite/bin/vite.js")];
-    if (staticBuild) {
-      rmSync(join(WEB, "build"), { recursive: true, force: true });
-      execFileSync(process.execPath, [...vite, "build"], { cwd: WEB, env, stdio: json ? "ignore" : "inherit" });
-      out("static site in host/web/build", { ok: true, dir: "host/web/build" });
-      return 0;
-    }
     env = devServerEnv(env);
     out("starting http://localhost:5173/app/ (WebUSB works on localhost); Ctrl-C to stop");
     if (localMods.length && !opts.bundle) return await serveLocalMods(dirs, env, (s) => out(s), !!opts.experimental, platforms[0]);

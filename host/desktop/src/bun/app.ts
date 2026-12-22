@@ -18,7 +18,8 @@ const preload = await Bun.file(join(app, "views/preload/index.js")).text();
 
 // CEF's WebUSB needs a grant in its profile, which can only be written while CEF is not running (seed-usb.js): one
 // that is missing sends the app through a restart, once; TG_SEEDED stops a loop.
-const ORIGIN = "http://127.0.0.1:5199";
+// With TG_DEV_URL (tg dev desktop --dev) the window shows the web app's Vite dev server instead: its own origin, so its own grants.
+const ORIGIN = process.env["TG_DEV_URL"] ? new URL(process.env["TG_DEV_URL"]).origin : "http://127.0.0.1:5199";
 if (!process.env.TG_SEEDED) {
   const seed = await import(join(app, "seed-usb.js"));
   const resources = resolve("../Resources");
@@ -32,10 +33,9 @@ if (!process.env.TG_SEEDED) {
 
 // The site is served on the fixed origin the app's settings live in. A service worker would answer the page's navigations
 // from its cache, and the preload below is injected only into pages that come from the network: no worker.
-const port = Number(new URL(ORIGIN).port);
-Bun.serve({
+if (!process.env["TG_DEV_URL"]) Bun.serve({
   hostname: "127.0.0.1",
-  port,
+  port: Number(new URL(ORIGIN).port),
   fetch(req) {
     const { pathname } = new URL(req.url);
     if (pathname.endsWith("/service-worker.js")) return new Response("no service worker", { status: 404 });
@@ -103,7 +103,7 @@ async function openWebApp(page: Page = "app", hash = "") {
   const r = rpc = makeRpc();
   const w = win = new BrowserWindow({
     title: "tinkerglass",
-    url: `http://127.0.0.1:${port}/${page}/${hash}`,
+    url: `${ORIGIN}/${page}/${hash}`,
     renderer: "cef",
     preload,
     rpc: r,

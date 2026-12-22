@@ -84,7 +84,7 @@ export const dev = program.command("dev").description("develop tinkerglass: buil
   .enablePositionalOptions();   // `dev shell` passes its command's options through only below a positional parent
 
 /** What builds or generates from the sources. */
-const CHECKOUT_ONLY = new Set(["build", "pack", "panel", "proto", "proto-mod", "schema", "test"]);
+const CHECKOUT_ONLY = new Set(["build", "desktop", "pack", "panel", "proto", "proto-mod", "schema", "test"]);
 dev.hook("preAction", (_, action) => {
   if (CHECKOUT_ONLY.has(action.name())) requireCheckout(`tg dev ${action.name()}`);
 });

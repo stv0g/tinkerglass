@@ -52,7 +52,7 @@ open, configuration, claims and transfers are Chromium's. So the app grants up f
   the helper waits for it to exit, writes the grants and starts the app again (`TG_SEEDED=1` stops a loop). That happens on
   the first start and when goggles with a new serial are plugged in at start; every other start has the grants already.
   Plain JavaScript and Electrobun's own path (`<base>/<identifier>/<channel>/CEF`), so the same on every platform.
-- `src/bun/usb-shim.js` (the window's preload) replaces `requestDevice()` with a modal listing the granted devices that
+- `src/view/usb-shim.js` (part of the window's preload) replaces `requestDevice()` with a modal listing the granted devices that
   match the filters; nothing else of `navigator.usb` is touched.
 - Goggles with a serial the seed doesn't know (not plugged in at start, not DJI's default) need an app restart.
 - No service worker runs (the proxy answers 404 for it): it would serve the page from its cache, and the preload is
@@ -66,12 +66,24 @@ serial Chromium reads, and `usb` (libusb) reads serials only from devices with a
 default identity does the work; Chromium and `tg` need the same driver (Zadig) or udev rule as in a browser. The
 installed (self-extracting) app is unchecked, too.
 
+## Building and running
+
+One command from the repository root (`pnpm install` first); it needs no `hutch` or other tools, `npx` fetches the Electrobun
+release that `hutch.config.ts` pins:
+
 ```sh
-cd host/desktop
-node prepare.mjs                        # payload/: package.json, site (host/web/build), usb and koffi
-hutch install && hutch electrobun sync  # Hutch: curl -fsSL https://hutch.blackboard.sh/hutch/install.sh | sh
-hutch electrobun dev                    # or: build --env=stable → artifacts/ (dmg, update archive)
+pnpm tg dev desktop                 # the site with its device bundles, then the app: build/dev-<os>-<arch>/ (the app only)
+pnpm tg dev desktop --env=stable    # the installer and update files in artifacts/ (dmg, tar.gz or zip; .tar.zst, *-update.json)
+pnpm tg dev desktop --dev           # the app in Electrobun's dev mode, its window showing the web app's Vite dev server
+pnpm tg dev desktop --dev --watch   # ... and the app rebuilt and restarted when its own sources change
 ```
+
+The device bundles come from the NDK (`--platform`), `--bundle=<zips>` or, without an NDK, the CI bundle of this commit, as
+for `tg web`; `--no-site` reuses `host/web/build` (CI does: the site is an artifact of the run). Electrobun's `preBuild` step
+runs `prepare.mjs` before every build, so `electrobun build` and `dev` work on their own once the site exists: it makes
+`payload/` (package.json, the site, `usb` and `koffi`). The dev mode (`TG_DEV_URL`) takes the window's page from Vite on
+`http://127.0.0.1:5173`: hot reload of the web app, an origin of its own whose goggles grant `tg` writes before it starts, and
+only the device bundles in the payload (the CLI in the app reads them there). Ctrl-C stops the app and the server.
 
 The launcher always starts the tray app: it passes its arguments on, but the app code runs in a Worker that doesn't see
 them, and the native core (CEF, which handles `--version` itself) starts on the main thread regardless. So the CLI is

@@ -27,8 +27,6 @@ on:
         default: 14
 permissions:
   contents: read
-env:
-  ELECTROBUN_VERSION: 2.0.8   # npm's `electrobun` fetches the Hutch that goes with it; hutch.config.ts pins the same
 jobs:
   build:
     name: Desktop · ${{ matrix.target }}
@@ -52,7 +50,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      # esbuild, and the native usb and koffi that host/desktop/prepare.mjs puts into the app
+      # the CLI's sources (Electrobun bundles them), and the native usb and koffi that host/desktop/prepare.mjs puts into the app
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@v8
         with:
@@ -71,13 +69,11 @@ jobs:
           fi
           if [ "$SUFFIX" != none ]; then version="$version-$SUFFIX"; fi
           echo "label=$version" >> "$GITHUB_OUTPUT"
-      - name: The app payload (compiled CLI, site, usb)
-        run: node host/desktop/prepare.mjs
+      # the payload (host/desktop/prepare.mjs) is made by Electrobun's preBuild step; the site is the downloaded artifact
       - name: Build the app
-        working-directory: host/desktop
         env:
           CHANNEL: ${{ inputs.channel }}
-        run: npx --yes "electrobun@${ELECTROBUN_VERSION}" build "--env=${CHANNEL}"
+        run: pnpm tg dev desktop --no-site "--env=${CHANNEL}"
       - name: Collect the installer
         env:
           LABEL: ${{ steps.version.outputs.label }}

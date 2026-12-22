@@ -31,6 +31,8 @@ export default {
     linux: { bundleCEF: true, defaultRenderer: "cef", icon: "icon.png" },
     win: { bundleCEF: true, defaultRenderer: "cef", icon: "icon-win.png" },
   },
+  // the payload (site, native modules) is made before every build, so `electrobun build` and `dev` need nothing before them
+  scripts: { preBuild: "prepare.mjs" },
   // the updater (Settings tab in the app) reads <baseUrl>/<channel>-<os>-<arch>-update.json: desktop.yml attaches those
   // files to a release, so the latest release is the update. No patches: the first release has no predecessor.
   release: { baseUrl: "https://github.com/tinkerglass-org/tinkerglass/releases/latest/download", generatePatch: false },

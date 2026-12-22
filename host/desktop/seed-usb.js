@@ -15,12 +15,17 @@ const DJI = 0x2ca3;
 const DEFAULT = { name: "Goggles", vendor: DJI, product: 0x20, serial: "987654321ABCDEF" };
 
 /** Electrobun's CEF profile: <base>/<identifier>/<channel>/CEF (native/{macos,linux,win}/nativeWrapper). */
-export function prefsFile(resources) {
-  const { identifier, channel } = JSON.parse(readFileSync(join(resources, "version.json"), "utf8"));
+export function profileFile(identifier, channel) {
   const base = process.platform === "darwin" ? join(homedir(), "Library/Application Support")
     : process.platform === "win32" ? process.env.LOCALAPPDATA || join(homedir(), "AppData/Local")
     : join(homedir(), ".cache");
   return join(base, identifier, channel, "CEF/Default/Preferences");
+}
+
+/** The profile of the app that lives in `resources` (its Resources folder). */
+export function prefsFile(resources) {
+  const { identifier, channel } = JSON.parse(readFileSync(join(resources, "version.json"), "utf8"));
+  return profileFile(identifier, channel);
 }
 
 /** The grants the app wants: DJI's default identity and the DJI devices on the bus now. */
