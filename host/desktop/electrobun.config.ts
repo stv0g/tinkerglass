@@ -31,6 +31,9 @@ export default {
     linux: { bundleCEF: true, defaultRenderer: "cef", icon: "icon.png" },
     win: { bundleCEF: true, defaultRenderer: "cef", icon: "icon-win.png" },
   },
+  // the updater (Settings tab in the app) reads <baseUrl>/<channel>-<os>-<arch>-update.json: desktop.yml attaches those
+  // files to a release, so the latest release is the update. No patches: the first release has no predecessor.
+  release: { baseUrl: "https://github.com/tinkerglass-org/tinkerglass/releases/latest/download", generatePatch: false },
   // a tray app: closing the web app's window leaves it running
   runtime: { exitOnLastWindowClosed: false },
 } satisfies ElectrobunConfig;

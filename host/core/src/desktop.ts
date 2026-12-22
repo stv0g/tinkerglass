@@ -24,6 +24,19 @@ export interface CliState {
   pathHint: string;
 }
 
+export type UpdatePhase = "idle" | "checking" | "current" | "available" | "downloading" | "applying" | "error";
+
+export interface UpdateState {
+  version: string;
+  channel: string;
+  phase: UpdatePhase;
+  /** the version that can be installed (phase `available` and later) */
+  latest?: string;
+  /** download progress, 0 to 100 */
+  progress?: number;
+  message?: string;
+}
+
 export interface NavigateRequest {
   go?: "app" | "mods" | "about";
   theme?: "system" | "light" | "dark";
@@ -36,4 +49,7 @@ export interface DesktopBridge {
   cliState(): Promise<CliState>;
   installCli(): Promise<CliState>;
   removeCli(): Promise<CliState>;
+  updateState(): Promise<UpdateState>;
+  checkUpdate(): Promise<UpdateState>;
+  installUpdate(): Promise<void>;
 }

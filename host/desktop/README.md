@@ -14,17 +14,22 @@ GitHub, issues, Discord), beside Edit, Window and Quit. A choice reaches the pag
 without a reload, which would drop the connection.
 
 The window's **App** tab (after Mods; only in this window) has the app's own settings: whether the window
-opens at start, and the `tg` command for the user's shell. They go over Electrobun's RPC: `src/view/preload.ts`
+opens at start, the `tg` command for the user's shell, and the updater. They go over Electrobun's RPC: `src/view/preload.ts`
 (bundled as the window's preload, `build.views`) puts the webview side at `window.tgDesktop` (`DesktopBridge` in
-`host/core/src/desktop.ts`), `app.ts` answers, and tells the page back (menu navigation). The page is the
+`host/core/src/desktop.ts`), `app.ts` answers, and tells the page back (menu navigation, update progress). The page is the
 site on `http://127.0.0.1:5199`, so any page in the window could call the bridge: the window only ever shows that site.
 - Settings are `settings-<channel>.json` in the user's config folder (`Utils.paths.config/org.tinkerglass.desktop`).
 - `tg` (`src/bun/cli-helper.ts`, tested in `test/`): Linux and macOS link `~/.local/bin/tg` to `Resources/app/tg` and show the
   `PATH` line when a login shell lacks that folder; Windows writes `%LOCALAPPDATA%\Programs\tinkerglass\bin\tg.cmd` and adds
   the folder to the user's PATH. A `tg` that is not this app's is never replaced; a link to a moved app offers a repair.
+- Updates: Electrobun's updater reads `<release.baseUrl>/<channel>-<os>-<arch>-update.json` (the latest GitHub release;
+  `desktop.yml` attaches those files and the archives they name) and restarts into the new version. The app looks every
+  5 minutes and shows a notification with both versions when it finds one (once per version; a click opens the App tab). The
+  tinkerglass menu has Check for Updates…, the Help menu the release page of the running version.
 
 Checked on macOS arm64 (dev build): the RPC both ways, the settings, opening at start, the `tg` link made and removed, the menu
-navigation. Not run: Windows and Linux (`tg.cmd` and the PATH change, the login shell lookup).
+navigation, the update check (dev build: no update). Not run: Windows and Linux (`tg.cmd` and the PATH change, the login shell
+lookup), a download and install of a real update (no release carries the update files yet).
 
 Icons are rendered from `docs/images/mark.svg` by `node scripts/icons.mjs` (needs inkscape; the outputs, `icon.iconset`,
 `icon.png`, `icon-win.png` and `assets/tray.png`, are committed): the app icon is the mark on rounded corners, the tray icon a template image.

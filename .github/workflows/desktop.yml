@@ -4,7 +4,8 @@
 # device bundles inside) as an artifact of the calling run. Hutch builds only for the OS and architecture it runs on.
 #
 # Artifacts: desktop-<target>, one installer each: tinkerglass-desktop-<version>-<target>.dmg (macOS), .zip (Windows: the
-# setup), .tar.gz (Linux: the installer). Not signed or notarized: macOS and Windows warn at the first start.
+# setup), .tar.gz (Linux: the installer); beside it the app's update files, under their own names (see Collect). Not signed
+# or notarized: macOS and Windows warn at the first start.
 name: Desktop
 on:
   workflow_call:
@@ -85,6 +86,9 @@ jobs:
           mkdir -p out/desktop
           for f in host/desktop/artifacts/*; do
             case "$f" in
+              # what the app's updater reads (release.baseUrl in host/desktop/electrobun.config.ts): <channel>-<os>-<arch>-update.json
+              # and the archive it names, under their own names
+              *-update.json|*.tar.zst) cp "$f" "out/desktop/$(basename "$f")"; continue ;;
               *.dmg) ext=dmg ;;
               *Setup*.zip) ext=zip ;;
               *Setup*.tar.gz) ext=tar.gz ;;

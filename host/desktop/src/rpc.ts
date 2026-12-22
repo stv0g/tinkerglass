@@ -1,5 +1,5 @@
 import type { RPCSchema } from "electrobun/rpc";
-import type { CliState, DesktopSettings, NavigateRequest } from "../../core/src/desktop.ts";
+import type { CliState, DesktopSettings, NavigateRequest, UpdateState } from "../../core/src/desktop.ts";
 
 /** The RPC between the app (bun) and the web app in its window (webview); DesktopBridge in core/src/desktop.ts is the web app's view of `bun`. */
 export type TgRPC = {
@@ -10,11 +10,14 @@ export type TgRPC = {
       cliState: { params: void; response: CliState };
       installCli: { params: void; response: CliState };
       removeCli: { params: void; response: CliState };
+      updateState: { params: void; response: UpdateState };
+      checkUpdate: { params: void; response: UpdateState };
+      installUpdate: { params: void; response: void };
     };
     messages: {};
   }>;
   webview: RPCSchema<{
     requests: {};
-    messages: { navigate: NavigateRequest };
+    messages: { navigate: NavigateRequest; update: UpdateState };
   }>;
 };

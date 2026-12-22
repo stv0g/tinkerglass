@@ -9,6 +9,7 @@ import { DISCORD_URL, REPO_URL, SITE_URL } from "../../../web/src/lib/site.ts";
 import type { TgRPC } from "../rpc.ts";
 import { cliState, installCli, removeCli, type CliEnv } from "./cli-helper.ts";
 import { loadSettings, saveSettings } from "./settings.ts";
+import { checkUpdate, installUpdate, startUpdates, updateState } from "./updates.ts";
 
 // the app folder the launcher runs in: the site, package.json, node_modules and seed-usb.js beside bun/ (electrobun.config.ts)
 const app = resolve("../Resources/app");
@@ -47,7 +48,7 @@ Bun.serve({
 type Page = "app" | "mods" | "about";
 
 // The window's side of the app: what the Settings tab of the web app asks for (core/src/desktop.ts DesktopBridge)
-// and what the app tells it (the menu's navigation). One RPC per window.
+// and what the app tells it (the menu's navigation, the update's progress). One RPC per window.
 const cliEnv = (): CliEnv => ({
   platform: process.platform as CliEnv["platform"],
   home: Utils.paths.home,
@@ -58,12 +59,14 @@ const cliEnv = (): CliEnv => ({
 });
 type Rpc = ReturnType<typeof makeRpc>;
 let rpc: Rpc | undefined;
+await startUpdates((state) => { try { rpc?.proxy.send.update(state); } catch { /* the window is gone */ } });
 // the build channel the launcher read (stable, canary, dev): the settings of one channel are not another's
 const channel: string = (() => { try { return JSON.parse(readFileSync(resolve("../Resources/version.json"), "utf8")).channel || "dev"; } catch { return "dev"; } })();
 const settingsFile = join(Utils.paths.config, "org.tinkerglass.desktop", `settings-${channel}.json`);
 let settings = loadSettings(settingsFile);
 function makeRpc() {
   return BrowserView.defineRPC<TgRPC>({
+    maxRequestTime: 120_000,   // an update check or install waits for the network
     handlers: {
       requests: {
         getSettings: () => settings,
@@ -75,6 +78,9 @@ function makeRpc() {
         cliState: () => cliState(cliEnv()),
         installCli: () => installCli(cliEnv()),
         removeCli: () => removeCli(cliEnv()),
+        updateState: () => updateState(),
+        checkUpdate: () => checkUpdate(),
+        installUpdate: () => installUpdate(),
       },
       messages: {},
     },
@@ -87,7 +93,7 @@ function tellPage(message: NavigateRequest) {
 
 let win: BrowserWindow | undefined;
 let opening = false;
-async function openWebApp(page: Page = "app") {
+async function openWebApp(page: Page = "app", hash = "") {
   if (win) { win.activate(); return; }
   if (opening) return;
   opening = true;
@@ -97,7 +103,7 @@ async function openWebApp(page: Page = "app") {
   const r = rpc = makeRpc();
   const w = win = new BrowserWindow({
     title: "tinkerglass",
-    url: `http://127.0.0.1:${port}/${page}/`,
+    url: `http://127.0.0.1:${port}/${page}/${hash}`,
     renderer: "cef",
     preload,
     rpc: r,
@@ -119,6 +125,7 @@ const web = (label: string, url: string): ApplicationMenuItemConfig => ({ label,
 ApplicationMenu.setApplicationMenu([
   { label: "tinkerglass", submenu: [
     { label: "About tinkerglass", action: "go:about" },
+    { label: "Check for Updates…", action: "update" },
     { type: "separator" },
     ...(process.platform === "darwin" ? [{ role: "hide" }, { role: "hideOthers" }, { role: "showAll" }, { type: "separator" } as const] : []),
     { label: "Quit", action: "quit", accelerator: "CommandOrControl+Q" },
@@ -146,6 +153,7 @@ ApplicationMenu.setApplicationMenu([
   ] },
   { label: "Window", submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close" }] },
   { label: "Help", submenu: [
+    { label: "Release Notes", action: "release" },
     web("GitHub", REPO_URL),
     web("Project Website", SITE_URL),
     web("Documentation", `${REPO_URL}/tree/main/docs`),
@@ -162,6 +170,8 @@ Electrobun.events.on("application-menu-clicked", (event: unknown) => {
   else if (kind === "open") Utils.openExternal(arg);
   else if (kind === "reload") win?.webview.executeJavascript("location.reload()");
   else if (kind === "devtools") win?.webview.openDevTools();
+  else if (kind === "update") void lookForUpdate(true);
+  else if (kind === "release") Utils.openExternal(`${REPO_URL}/releases/tag/v${updateState().version}`);
   else if (kind === "quit") Utils.quit();
 });
 
@@ -210,6 +220,28 @@ tray.on("tray-clicked", (event: unknown) => {
   else if (action === "quit") Utils.quit();
 });
 if (process.platform === "darwin") Utils.setDockIconVisible(false);
+// Look for an update every UPDATE_MS, and tell about one found (once per version; a check asked for says what it found, too).
+const UPDATE_MS = 5 * 60_000;
+let told = "";
+async function lookForUpdate(asked: boolean) {
+  const found = await checkUpdate(!asked);
+  if (found.phase === "available" && found.latest && (asked || found.latest !== told)) {
+    told = found.latest;
+    Utils.showNotification({
+      title: "tinkerglass update available",
+      body: `Version ${found.latest} is available (this is ${found.version}). Install it in the App tab.`,
+      id: "update",
+    });
+  } else if (asked && found.phase === "current") {
+    Utils.showNotification({ title: "tinkerglass is up to date", body: `Version ${found.version}.`, id: "update" });
+  } else if (asked && found.phase === "error") {
+    Utils.showNotification({ title: "Checking for updates failed", body: found.message ?? "", id: "update" });
+  }
+}
+Utils.onNotificationClick((n) => { if (n.id === "update") void openWebApp("app", "#app"); });
+setInterval(() => void lookForUpdate(false), UPDATE_MS);
+void lookForUpdate(false);
+
 void refresh();
 if (settings.openOnStart || process.env.TG_OPEN) void openWebApp();
 setInterval(() => { if (!win) void refresh(); }, 30_000);
