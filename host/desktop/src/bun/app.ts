@@ -1,13 +1,19 @@
-import Electrobun, { ApplicationMenu, BrowserWindow, Tray, Utils, type ApplicationMenuItemConfig } from "electrobun/main";
+import Electrobun, { ApplicationMenu, BrowserView, BrowserWindow, Tray, Utils, type ApplicationMenuItemConfig } from "electrobun/main";
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { main } from "../../../cli/src/cli.ts";
 import { siteFile } from "../../../cli/src/web.ts";
+import type { NavigateRequest } from "../../../core/src/desktop.ts";
 import { DISCORD_URL, REPO_URL, SITE_URL } from "../../../web/src/lib/site.ts";
-import shim from "./usb-shim.js" with { type: "text" };
+import type { TgRPC } from "../rpc.ts";
+import { cliState, installCli, removeCli, type CliEnv } from "./cli-helper.ts";
+import { loadSettings, saveSettings } from "./settings.ts";
 
 // the app folder the launcher runs in: the site, package.json, node_modules and seed-usb.js beside bun/ (electrobun.config.ts)
 const app = resolve("../Resources/app");
+// the window's preload, bundled from src/view/preload.ts (build.views in electrobun.config.ts)
+const preload = await Bun.file(join(app, "views/preload/index.js")).text();
 
 // CEF's WebUSB needs a grant in its profile, which can only be written while CEF is not running (seed-usb.js): one
 // that is missing sends the app through a restart, once; TG_SEEDED stops a loop.
@@ -40,6 +46,45 @@ Bun.serve({
 
 type Page = "app" | "mods" | "about";
 
+// The window's side of the app: what the Settings tab of the web app asks for (core/src/desktop.ts DesktopBridge)
+// and what the app tells it (the menu's navigation). One RPC per window.
+const cliEnv = (): CliEnv => ({
+  platform: process.platform as CliEnv["platform"],
+  home: Utils.paths.home,
+  localAppData: process.env["LOCALAPPDATA"],
+  appDir: app,
+  bun: process.execPath,
+  shell: process.env["SHELL"] || (process.platform === "darwin" ? "/bin/zsh" : undefined),
+});
+type Rpc = ReturnType<typeof makeRpc>;
+let rpc: Rpc | undefined;
+// the build channel the launcher read (stable, canary, dev): the settings of one channel are not another's
+const channel: string = (() => { try { return JSON.parse(readFileSync(resolve("../Resources/version.json"), "utf8")).channel || "dev"; } catch { return "dev"; } })();
+const settingsFile = join(Utils.paths.config, "org.tinkerglass.desktop", `settings-${channel}.json`);
+let settings = loadSettings(settingsFile);
+function makeRpc() {
+  return BrowserView.defineRPC<TgRPC>({
+    handlers: {
+      requests: {
+        getSettings: () => settings,
+        setSettings: (patch) => {
+          settings = { openOnStart: patch.openOnStart ?? settings.openOnStart };
+          saveSettings(settingsFile, settings);
+          return settings;
+        },
+        cliState: () => cliState(cliEnv()),
+        installCli: () => installCli(cliEnv()),
+        removeCli: () => removeCli(cliEnv()),
+      },
+      messages: {},
+    },
+  });
+}
+// a window that is gone has no transport any more
+function tellPage(message: NavigateRequest) {
+  try { rpc?.proxy.send.navigate(message); } catch { /* closed */ }
+}
+
 let win: BrowserWindow | undefined;
 let opening = false;
 async function openWebApp(page: Page = "app") {
@@ -49,25 +94,23 @@ async function openWebApp(page: Page = "app") {
   await statusRun;   // the web app connects at once: the status run holds the goggles' link until it ends
   opening = false;
   if (process.platform === "darwin") Utils.setDockIconVisible(true);
+  const r = rpc = makeRpc();
   const w = win = new BrowserWindow({
     title: "tinkerglass",
     url: `http://127.0.0.1:${port}/${page}/`,
     renderer: "cef",
-    preload: shim,
+    preload,
+    rpc: r,
     frame: { width: 1280, height: 800, x: 100, y: 100 },
   });
   w.on("close", () => {
     win = undefined;
+    rpc = undefined;
     if (process.platform === "darwin") Utils.setDockIconVisible(false);
     void refresh();
   });
 }
 
-// The page has no header: this menu is where it is navigated and themed. It goes to a page without a reload, which would
-// drop the connection to the goggles (+layout.svelte listens).
-function tellPage(detail: { go?: Page; theme?: "system" | "light" | "dark" }) {
-  win?.webview.executeJavascript(`dispatchEvent(new CustomEvent("tg-desktop", { detail: ${JSON.stringify(detail)} }))`);
-}
 function goTo(page: Page) {
   if (win) { win.activate(); tellPage({ go: page }); } else void openWebApp(page);
 }
@@ -168,5 +211,5 @@ tray.on("tray-clicked", (event: unknown) => {
 });
 if (process.platform === "darwin") Utils.setDockIconVisible(false);
 void refresh();
-if (process.env.TG_OPEN) void openWebApp();   // for development
+if (settings.openOnStart || process.env.TG_OPEN) void openWebApp();
 setInterval(() => { if (!win) void refresh(); }, 30_000);

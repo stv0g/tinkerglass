@@ -16,6 +16,8 @@ export default {
       external: ["usb", "koffi", "vite", "@sveltejs/vite-plugin-svelte"],
       define: { TG_PACKAGED: "true" },
     },
+    // the window's preload (src/view/preload.ts): app.ts reads its bundle from views/preload/index.js
+    views: { preload: { entrypoint: "src/view/preload.ts", format: "iife" } },
     copy: {
       "payload/package.json": "package.json",
       "payload/site": "site",

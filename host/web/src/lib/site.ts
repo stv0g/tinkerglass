@@ -1,6 +1,7 @@
 // What this build of the site is, fixed at build time: where it comes from (CI sets the VITE_TG_*
 // variables) and which mod bundle belongs to it (vite.config.ts hashes static/bundle/).
 import type { Source } from "#core/bundle.ts";
+import type { DesktopBridge } from "#core/desktop.ts";
 
 /** package.json's version plus the build's suffix, as the mod bundle gets it (vite.config.ts) */
 export const VERSION: string = import.meta.env.VITE_TG_VERSION;
@@ -25,6 +26,8 @@ export const SITE_URL = "https://tinkerglass.org";
 export const REPO_URL = "https://github.com/tinkerglass-org/tinkerglass";
 export const DISCORD_URL = "https://discord.gg/VDQUHDF6An";
 
-/** Inside the desktop app's window (host/desktop): its preload sets the flag before the page runs. Read after mount:
- *  the prerendered page never has it. */
-export const isDesktop = (): boolean => typeof window !== "undefined" && (window as { tgDesktop?: boolean }).tgDesktop === true;
+/** The desktop app's side of the window (host/desktop): its preload puts the bridge here before the page runs, and nowhere else.
+ *  Read after mount: the prerendered page never has it. */
+export const desktopBridge = (): DesktopBridge | undefined =>
+  typeof window === "undefined" ? undefined : (window as { tgDesktop?: DesktopBridge }).tgDesktop;
+export const isDesktop = (): boolean => desktopBridge() !== undefined;

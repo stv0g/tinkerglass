@@ -7,6 +7,7 @@
   import { app } from "#web/app.svelte.ts";
   import BootStart from "./BootStart.svelte";
   import Developer from "./Developer.svelte";
+  import DesktopSettings from "./DesktopSettings.svelte";
   import Icon from "./Icon.svelte";
   import { modIcon } from "#web/mod-icons.ts";
   import Logs from "./Logs.svelte";
@@ -16,7 +17,7 @@
   import type { Manifest } from "#core/mod/manifest.ts";
   import { readInstalledMods, type InstalledMods } from "#core/mod/installed.ts";
   import { formatKb, sdCard, type SystemInfo } from "#core/sysinfo.ts";
-  import { IS_DEV } from "#web/site.ts";
+  import { IS_DEV, isDesktop } from "#web/site.ts";
 
   const s = $derived(app.status);
   const installedDir = $derived(app.status?.dir);
@@ -52,9 +53,10 @@
     if (!installedMods.length) { selectedId = null; return; }
     if (!selectedId || !installedMods.some((m) => m.id === selectedId)) selectedId = installedMods[0].id;
   });
-  // #logs / #more open that tab (links, screenshots)
+  // #logs / #more open that tab (links, screenshots); #app the desktop app's own settings, a tab only in its window
+  const desktop = isDesktop();
   const hash = typeof location !== "undefined" ? location.hash.slice(1) : "";
-  let tab = $state<"mods" | "logs" | "more">(hash === "logs" || hash === "more" ? hash : "mods");
+  let tab = $state<"mods" | "logs" | "more" | "app">(hash === "logs" || hash === "more" || (hash === "app" && desktop) ? hash : "mods");
   let confirmRemove = $state(false);
   const fwOk = $derived(app.fw?.status === "supported");
 
@@ -235,6 +237,9 @@
 
   <div class="tabs" role="tablist">
     <button role="tab" aria-selected={tab === "mods"} class:active={tab === "mods"} onclick={() => (tab = "mods")}><Icon name="puzzle" size={17} /> Mods</button>
+    {#if desktop}
+      <button role="tab" aria-selected={tab === "app"} class:active={tab === "app"} onclick={() => (tab = "app")}><Icon name="monitor" size={17} /> App</button>
+    {/if}
     <button role="tab" aria-selected={tab === "logs"} class:active={tab === "logs"} onclick={() => (tab = "logs")}><Icon name="log" size={17} /> Logs</button>
     <button role="tab" aria-selected={tab === "more"} class:active={tab === "more"} onclick={() => (tab = "more")}><Icon name="settings" size={17} /> More</button>
   </div>
@@ -284,6 +289,8 @@
     {/if}
   {:else if tab === "logs"}
     <Logs />
+  {:else if tab === "app" && desktop}
+    <DesktopSettings />
   {:else}
     <div class="stack">
       <div class="card">

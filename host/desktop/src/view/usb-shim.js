@@ -2,10 +2,6 @@
 // replaced by a modal that lists the devices the profile already grants (seed-usb.js) and resolves to the one picked.
 // Everything else (open, transfers, events) is the native WebUSB.
 (() => {
-  window.tgDesktop = true;   // the web app asks (isDesktop in web/src/lib/site.ts): no header or footer, connects by itself
-  // as early as the page allows, so that the prerendered header and footer are never painted (app.css)
-  const mark = () => document.documentElement.setAttribute("data-desktop", "");
-  if (document.documentElement) mark(); else document.addEventListener("readystatechange", mark, { once: true });
   const usb = navigator.usb;
   if (!usb) return;
 
