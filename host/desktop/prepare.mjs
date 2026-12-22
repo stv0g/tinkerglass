@@ -11,6 +11,9 @@ const site = join(root, "host/web/build");
 const out = join(here, "payload");
 if (!existsSync(join(site, "index.html"))) throw new Error(`${site} is no built site (tg web --build --bundle=<zip>)`);
 
+// the device code is compiled once, in CI's build job, and reaches the app inside the site's bundles
+if (!existsSync(join(site, "bundle/tinkerglass.zip"))) throw new Error(`${site} has no device bundle (built without --bundle?)`);
+
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 

@@ -49,8 +49,11 @@ hutch install && hutch electrobun sync  # Hutch: curl -fsSL https://hutch.blackb
 hutch electrobun dev                    # or: build --env=stable → artifacts/ (dmg, update archive)
 ```
 
-The CLI is the same bundle: `src/bun/index.ts` runs `host/cli/src/main.ts` when Bun runs it directly (the main thread) and the
-tray app (`app.ts`) in the launcher's Worker. `TG_PACKAGED` is defined for the bundle, so `host/cli` is the installed package
-there: its root, `Resources/app`, holds `package.json`, `site` and `node_modules` (`usb`, `koffi`).
-`<bun> <Resources>/app/bun/index.js status` (macOS: `Contents/MacOS/bun Contents/Resources/app/bun/index.js status`).
+The launcher always starts the tray app: it passes its arguments on, but the app code runs in a Worker that doesn't see
+them, and the native core (CEF, which handles `--version` itself) starts on the main thread regardless. So the CLI is
+`Resources/app/tg`, not the launcher: a shell script that runs `Resources/app/bun/index.js` on the bundle's own Bun in the
+caller's working directory (`sh <path>` if the copy lost its executable bit). `src/bun/index.ts` picks by thread: the
+main thread (Bun run directly) is `host/cli/src/main.ts`, the launcher's Worker is the tray app (`app.ts`). No display, no
+CEF libraries and no `LD_PRELOAD` (the launcher's) are needed. `TG_PACKAGED` is defined for the bundle, so `host/cli` is the
+installed package there: its root, `Resources/app`, holds `package.json`, `site` and `node_modules` (`usb`, `koffi`).
 Bun has no `module.registerHooks`, so the tools of external mods don't run there.

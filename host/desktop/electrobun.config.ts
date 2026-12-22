@@ -21,6 +21,7 @@ export default {
       "payload/site": "site",
       "payload/node_modules": "node_modules",
       "seed-usb.js": "seed-usb.js",
+      "tg.sh": "tg",
       "assets/tray.png": "views/tray/tray.png",
     },
     // WebUSB is Chromium's: the system WebView has none
