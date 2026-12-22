@@ -1,6 +1,7 @@
 <script lang="ts">
   import "../app.css";
   import { onMount } from "svelte";
+  import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { app } from "#web/app.svelte.ts";
@@ -9,17 +10,30 @@
   import { connection } from "#web/connection.svelte.ts";
   import { firmwareWarning } from "#web/firmware.ts";
   import { COLORS, DARK } from "#web/pwa.ts";
-  import { DISCORD_URL, IS_DEV, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SITE_URL, SOURCE, VERSION } from "#web/site.ts";
-  import { nextThemeMode, themeColorFor, themeLabel } from "#web/theme.ts";
+  import { DISCORD_URL, IS_DEV, isDesktop, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SITE_URL, SOURCE, VERSION } from "#web/site.ts";
+  import { nextThemeMode, themeColorFor, themeLabel, type ThemeMode } from "#web/theme.ts";
   import { theme } from "#web/theme.svelte.ts";
   import { updates } from "#web/update.svelte.ts";
   let { children } = $props();
 
+  // The desktop app's window has no header and footer, and its page uses the whole width (app.css): the application menu
+  // (host/desktop/src/bun/app.ts) has their places and tells the page, by this event, where to go and which theme to use.
+  const onDesktop = (e: Event) => {
+    const { go, theme: mode } = (e as CustomEvent<{ go?: "app" | "mods" | "about"; theme?: ThemeMode }>).detail;
+    if (go === "app") void goto(resolve("/app"));
+    else if (go === "mods") void goto(resolve("/mods"));
+    else if (go === "about") void goto(resolve("/about"));
+    if (mode) theme.set(mode);
+  };
   onMount(() => {
     const stopTheme = theme.start();
     updates.idle = () => !app.g && !app.busy;   // nothing connected, nothing running: a switch costs nothing
     void updates.start();
-    return stopTheme;
+    if (isDesktop()) {
+      document.documentElement.dataset.desktop = "";
+      addEventListener("tg-desktop", onDesktop);
+    }
+    return () => { stopTheme(); removeEventListener("tg-desktop", onDesktop); };
   });
   // phones: the firmware warning stays on screen, its explanation opens on a tap
   let explain = $state(typeof matchMedia === "undefined" || matchMedia("(min-width: 600px)").matches);
@@ -132,7 +146,7 @@
         </ul>
       </div>
     </div>
-    <!-- toolya's attribution must stay in the footer (its AGPL section 7(b) term, see NOTICE) -->
+    <!-- toolya's attribution must stay in the footer and the About page (its AGPL section 7(b) term, see NOTICE) -->
     <p class="fine muted">
       <span>
         tinkerglass {VERSION} is <a class="plain" href="{REPO_URL}/blob/main/LICENSE">free software</a>, based on

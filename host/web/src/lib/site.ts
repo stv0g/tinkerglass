@@ -24,3 +24,7 @@ export const BUNDLES: Record<string, { path: string; sha256: string }> = JSON.pa
 export const SITE_URL = "https://tinkerglass.org";
 export const REPO_URL = "https://github.com/tinkerglass-org/tinkerglass";
 export const DISCORD_URL = "https://discord.gg/VDQUHDF6An";
+
+/** Inside the desktop app's window (host/desktop): its preload sets the flag before the page runs. Read after mount:
+ *  the prerendered page never has it. */
+export const isDesktop = (): boolean => typeof window !== "undefined" && (window as { tgDesktop?: boolean }).tgDesktop === true;

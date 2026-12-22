@@ -7,6 +7,12 @@ CLI's code (host/cli, bundled from the sources by Electrobun, no copy of it) run
 served from `Resources/app/site` on the fixed `http://127.0.0.1:5199`, which the web app opens in a bundled Chromium (CEF)
 window. `TG_OPEN=1` opens it at start. The CLI's `main` writes its output through one global: one command at a time.
 
+In the window the web app has no header or footer and uses the whole width (the preload sets `window.tgDesktop` and
+`data-desktop` on `<html>`; `isDesktop()` in `host/web/src/lib/site.ts`, rules in `app.css`) and connects to the goggles at
+once. The application menu (`app.ts`) has their places: Go (App, Mods, About), View (Theme, Developer Tools) and Help (website,
+GitHub, issues, Discord), beside Edit, Window and Quit. A choice reaches the page as a `tg-desktop` event, so the page changes
+without a reload, which would drop the connection.
+
 Icons are rendered from `docs/images/mark.svg` by `node scripts/icons.mjs` (needs inkscape; the outputs, `icon.iconset`,
 `icon.png`, `icon-win.png` and `assets/tray.png`, are committed): the app icon is the mark on rounded corners, the tray icon a template image.
 

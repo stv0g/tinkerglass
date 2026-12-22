@@ -1,8 +1,9 @@
-import Electrobun, { BrowserWindow, Tray, Utils } from "electrobun/main";
+import Electrobun, { ApplicationMenu, BrowserWindow, Tray, Utils, type ApplicationMenuItemConfig } from "electrobun/main";
 import { spawn } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { main } from "../../../cli/src/cli.ts";
 import { siteFile } from "../../../cli/src/web.ts";
+import { DISCORD_URL, REPO_URL, SITE_URL } from "../../../web/src/lib/site.ts";
 import shim from "./usb-shim.js" with { type: "text" };
 
 // the app folder the launcher runs in: the site, package.json, node_modules and seed-usb.js beside bun/ (electrobun.config.ts)
@@ -37,15 +38,20 @@ Bun.serve({
   },
 });
 
-const url = `http://127.0.0.1:${port}/app/`;
+type Page = "app" | "mods" | "about";
 
 let win: BrowserWindow | undefined;
-function openWebApp() {
+let opening = false;
+async function openWebApp(page: Page = "app") {
   if (win) { win.activate(); return; }
+  if (opening) return;
+  opening = true;
+  await statusRun;   // the web app connects at once: the status run holds the goggles' link until it ends
+  opening = false;
   if (process.platform === "darwin") Utils.setDockIconVisible(true);
   const w = win = new BrowserWindow({
     title: "tinkerglass",
-    url,
+    url: `http://127.0.0.1:${port}/${page}/`,
     renderer: "cef",
     preload: shim,
     frame: { width: 1280, height: 800, x: 100, y: 100 },
@@ -56,6 +62,65 @@ function openWebApp() {
     void refresh();
   });
 }
+
+// The page has no header: this menu is where it is navigated and themed. It goes to a page without a reload, which would
+// drop the connection to the goggles (+layout.svelte listens).
+function tellPage(detail: { go?: Page; theme?: "system" | "light" | "dark" }) {
+  win?.webview.executeJavascript(`dispatchEvent(new CustomEvent("tg-desktop", { detail: ${JSON.stringify(detail)} }))`);
+}
+function goTo(page: Page) {
+  if (win) { win.activate(); tellPage({ go: page }); } else void openWebApp(page);
+}
+
+const web = (label: string, url: string): ApplicationMenuItemConfig => ({ label, action: `open:${url}` });
+ApplicationMenu.setApplicationMenu([
+  { label: "tinkerglass", submenu: [
+    { label: "About tinkerglass", action: "go:about" },
+    { type: "separator" },
+    ...(process.platform === "darwin" ? [{ role: "hide" }, { role: "hideOthers" }, { role: "showAll" }, { type: "separator" } as const] : []),
+    { label: "Quit", action: "quit", accelerator: "CommandOrControl+Q" },
+  ] },
+  { label: "Edit", submenu: [
+    { role: "undo" }, { role: "redo" }, { type: "separator" },
+    { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" },
+  ] },
+  { label: "Go", submenu: [
+    { label: "App", action: "go:app", accelerator: "CommandOrControl+1" },
+    { label: "Mods", action: "go:mods", accelerator: "CommandOrControl+2" },
+    { label: "About", action: "go:about", accelerator: "CommandOrControl+3" },
+    { type: "separator" },
+    { label: "Reload", action: "reload", accelerator: "CommandOrControl+R" },
+  ] },
+  { label: "View", submenu: [
+    { label: "Theme", submenu: [
+      { label: "System", action: "theme:system" },
+      { label: "Light", action: "theme:light" },
+      { label: "Dark", action: "theme:dark" },
+    ] },
+    { role: "toggleFullScreen" },
+    { type: "separator" },
+    { label: "Developer Tools", action: "devtools", accelerator: "CommandOrControl+Alt+I" },
+  ] },
+  { label: "Window", submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close" }] },
+  { label: "Help", submenu: [
+    web("GitHub", REPO_URL),
+    web("Project Website", SITE_URL),
+    web("Documentation", `${REPO_URL}/tree/main/docs`),
+    web("Report a problem", `${REPO_URL}/issues`),
+    web("Discord", DISCORD_URL),
+  ] },
+]);
+Electrobun.events.on("application-menu-clicked", (event: unknown) => {
+  const { action } = (event as { data: { action: string } }).data;
+  const [kind, ...rest] = action.split(":");
+  const arg = rest.join(":");
+  if (kind === "go") goTo(arg as Page);
+  else if (kind === "theme") tellPage({ theme: arg as "system" | "light" | "dark" });
+  else if (kind === "open") Utils.openExternal(arg);
+  else if (kind === "reload") win?.webview.executeJavascript("location.reload()");
+  else if (kind === "devtools") win?.webview.openDevTools();
+  else if (kind === "quit") Utils.quit();
+});
 
 // `tg status` in this process: one run opens the goggles' link, so it is not polled while the web app is open (it holds the goggles)
 let status = ["Goggles: checking…"];
@@ -83,11 +148,12 @@ function setMenu() {
 }
 // main() keeps its output function in a global: one run at a time, also when one hangs (the next waits for it)
 let busy = false;
+let statusRun: Promise<unknown> = Promise.resolve();
 async function refresh() {
   if (busy) return;
   busy = true;
   let reply: unknown;
-  const run = main(["status", "--json"], (_, data) => { reply = data; }).finally(() => { busy = false; });
+  const run = statusRun = main(["status", "--json"], (_, data) => { reply = data; }).finally(() => { busy = false; });
   const done = await Promise.race([run.then(() => true, () => true), Bun.sleep(30_000).then(() => false)]);
   status = [...(done ? describe(reply) : ["Goggles: no answer"]), `Updated ${new Date().toLocaleTimeString()}`];
   setMenu();
@@ -96,11 +162,11 @@ async function refresh() {
 setMenu();
 tray.on("tray-clicked", (event: unknown) => {
   const { action } = (event as { data: { action: string } }).data;
-  if (action === "open") openWebApp();
+  if (action === "open") void openWebApp();
   else if (action === "refresh") void refresh();
   else if (action === "quit") Utils.quit();
 });
 if (process.platform === "darwin") Utils.setDockIconVisible(false);
-if (process.env.TG_OPEN) openWebApp();   // for development
 void refresh();
+if (process.env.TG_OPEN) void openWebApp();   // for development
 setInterval(() => { if (!win) void refresh(); }, 30_000);

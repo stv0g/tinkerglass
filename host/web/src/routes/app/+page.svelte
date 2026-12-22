@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { afterNavigate } from "$app/navigation";
   import { app } from "#web/app.svelte.ts";
   import UsbClaimNote from "#web/components/UsbClaimNote.svelte";
@@ -15,6 +16,7 @@
   import ReportButtons from "#web/components/ReportButtons.svelte";
   import ErrorNote from "#web/components/ErrorNote.svelte";
   import { WRITE_UNKNOWN } from "#web/app.svelte.ts";
+  import { isDesktop } from "#web/site.ts";
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
   const webusb = typeof navigator !== "undefined" && "usb" in navigator && window.isSecureContext;
@@ -30,6 +32,9 @@
   const demo = import.meta.env.DEV && typeof location !== "undefined" && location.search.includes("demo=");
   if (demo)
     void import("#web/demo.ts").then((m) => m.demo(new URLSearchParams(location.search).get("demo") ?? ""));
+
+  // the desktop app's window connects at once: its profile already grants the goggles
+  onMount(() => { if (isDesktop() && !demo && !app.g && !app.dev && !app.busy && !app.disconnected) void app.connect(); });
 
   afterNavigate((nav) => {
     if (!demo && nav.to?.route.id === "/app" && app.status?.installed &&
